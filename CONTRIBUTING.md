@@ -100,7 +100,7 @@ cp packages/api/.env.example packages/api/.env
 **Project layout**
 
 ```
-packages/api/       Hono + Better Auth + Drizzle (SQLite) + Claude Agent SDK
+packages/api/       Hono + Better Auth + Drizzle (Postgres) + Claude Agent SDK
 packages/web/       React 19 + Vite + Tailwind + React Query
 ```
 
@@ -126,8 +126,17 @@ pnpm test:e2e                              # build and test owner, collaborator,
 pnpm --filter @quillra/api test:watch      # watch mode for the API package
 ```
 
+Both suites need a Postgres server. `docker compose up -d db` starts one on
+`127.0.0.1:5432`; set `TEST_DATABASE_URL` to use a different server whose role
+may create databases. Every test file and every E2E run creates its own
+throwaway database and drops it afterwards.
+
+After changing `packages/api/src/db/*-schema.ts`, run `pnpm db:generate` and
+commit the new SQL file under `packages/api/drizzle`. Migrations are applied
+automatically when the API boots.
+
 Vitest covers isolated backend logic and API/database integration. Playwright
-builds the production SPA, starts it against an empty temporary SQLite database
+builds the production SPA, starts it against an empty temporary Postgres database
 and local SMTP server, and walks through first-run setup, owner recovery,
 collaborator signup, and project-scoped client signup. If you touch
 anything with non-trivial logic, especially in `services/` or `routes/`, add a

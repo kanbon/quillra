@@ -270,7 +270,7 @@ export const teamLoginRouter = new Hono()
     }
 
     if (
-      await instanceNeedsOwner() &&
+      (await instanceNeedsOwner()) &&
       !verifyServerAccessSession(getCookie(c, SERVER_ACCESS_COOKIE)) &&
       !verifyServerAccessToken(body?.accessToken)
     ) {

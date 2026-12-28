@@ -1,7 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";
 
 const githubMocks = vi.hoisted(() => ({
   configured: vi.fn(() => true),
@@ -13,26 +11,16 @@ vi.mock("./github-app.js", () => ({
   getInstallationToken: githubMocks.token,
 }));
 
-const originalDatabaseUrl = process.env.DATABASE_URL;
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
-
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-project-github-token-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   githubMocks.configured.mockReturnValue(true);
   githubMocks.token.mockReset();
   githubMocks.token.mockResolvedValue("scoped-token");
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.resetModules();
   vi.restoreAllMocks();
-  if (originalDatabaseUrl === undefined) Reflect.deleteProperty(process.env, "DATABASE_URL");
-  else process.env.DATABASE_URL = originalDatabaseUrl;
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 async function loadProject(project: {
@@ -42,24 +30,19 @@ async function loadProject(project: {
   repositoryId?: string;
 }) {
   vi.resetModules();
-  const [{ rawSqlite }, service] = await Promise.all([
-    import("../db/index.js"),
-    import("./project-github-token.js"),
-  ]);
-  openDatabase = rawSqlite;
-  rawSqlite
-    .prepare(
-      `INSERT INTO projects
-        (id, name, github_repo_full_name, github_installation_id, github_repository_id)
-       VALUES (?, ?, ?, ?, ?)`,
-    )
-    .run(
+  const service = await import("./project-github-token.js");
+  await sqlRun(
+    `INSERT INTO projects
+      (id, name, github_repo_full_name, github_installation_id, github_repository_id)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [
       project.id,
       project.id,
       project.fullName,
       project.installationId ?? null,
       project.repositoryId ?? null,
-    );
+    ],
+  );
   return service;
 }
 
@@ -87,9 +70,7 @@ describe("project GitHub token binding", () => {
     });
     expect(githubMocks.token).toHaveBeenCalledWith("100", "200", "write");
     expect(
-      openDatabase
-        ?.prepare("SELECT github_repo_full_name FROM projects WHERE id = ?")
-        .get("project-1"),
+      await sqlGet("SELECT github_repo_full_name FROM projects WHERE id = $1", ["project-1"]),
     ).toEqual({ github_repo_full_name: "customer/canonical-site" });
   });
 
@@ -122,31 +103,30 @@ describe("project GitHub token binding", () => {
       service.assertProjectGithubBinding("renamed-project", requestBinding),
     ).resolves.toBeUndefined();
 
-    openDatabase
-      ?.prepare("UPDATE projects SET github_repository_id = ? WHERE id = ?")
-      .run("201", "renamed-project");
+    await sqlRun("UPDATE projects SET github_repository_id = $1 WHERE id = $2", [
+      "201",
+      "renamed-project",
+    ]);
     await expect(
       service.assertProjectGithubBinding("renamed-project", requestBinding),
     ).rejects.toBeInstanceOf(service.ProjectGithubBindingChangedError);
 
-    openDatabase
-      ?.prepare(
-        `UPDATE projects
-         SET github_repository_id = ?, github_installation_id = ?
-         WHERE id = ?`,
-      )
-      .run("200", "101", "renamed-project");
+    await sqlRun(
+      `UPDATE projects
+       SET github_repository_id = $1, github_installation_id = $2
+       WHERE id = $3`,
+      ["200", "101", "renamed-project"],
+    );
     await expect(
       service.assertProjectGithubBinding("renamed-project", requestBinding),
     ).rejects.toBeInstanceOf(service.ProjectGithubBindingChangedError);
 
-    openDatabase
-      ?.prepare(
-        `UPDATE projects
-         SET github_installation_id = ?, github_binding_generation = ?
-         WHERE id = ?`,
-      )
-      .run("100", 2, "renamed-project");
+    await sqlRun(
+      `UPDATE projects
+       SET github_installation_id = $1, github_binding_generation = $2
+       WHERE id = $3`,
+      ["100", 2, "renamed-project"],
+    );
     await expect(
       service.assertProjectGithubBinding("renamed-project", requestBinding),
     ).rejects.toBeInstanceOf(service.ProjectGithubBindingChangedError);

@@ -1,12 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GITHUB_MANIFEST_FLOW_TTL_MS } from "../lib/github-manifest-flow.js";
 import { githubAppManifestName } from "../lib/github-manifest-flow.js";
+import { sqlGet, useFreshDatabase } from "../test-support/database.js";
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "BETTER_AUTH_SECRET",
   "BETTER_AUTH_URL",
   "QUILLRA_ENCRYPTION_KEY",
@@ -25,9 +22,6 @@ const conversion = {
   webhook_secret: null,
   html_url: "https://github.com/apps/quillra-test",
 };
-
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
 
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
@@ -50,13 +44,11 @@ function cookieHeader(...cookies: string[]): string {
 async function loadRuntime() {
   vi.resetModules();
   const { setupRouter } = await import("./setup.js");
-  const { rawSqlite } = await import("../db/index.js");
   const { fixedWindowRateLimiter } = await import("../lib/fixed-window-rate-limit.js");
   const { githubManifestFlowStore } = await import("../lib/github-manifest-flow.js");
-  openDatabase = rawSqlite;
   fixedWindowRateLimiter.clear();
   githubManifestFlowStore.clear();
-  return { setupRouter, rawSqlite };
+  return { setupRouter };
 }
 
 type SetupRouter = Awaited<ReturnType<typeof loadRuntime>>["setupRouter"];
@@ -110,9 +102,8 @@ function stubGitHubConversion() {
   return fetchMock;
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-manifest-flow-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.BETTER_AUTH_SECRET = "manifest-flow-auth-secret";
   process.env.BETTER_AUTH_URL = "http://quillra.test";
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
@@ -121,13 +112,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.resetModules();
   restoreEnvironment();
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 describe("GitHub App manifest callback state", () => {
@@ -156,7 +144,7 @@ describe("GitHub App manifest callback state", () => {
 
   it("binds a valid start and callback, then consumes the state before conversion", async () => {
     const fetchMock = stubGitHubConversion();
-    const { setupRouter, rawSqlite } = await loadRuntime();
+    const { setupRouter } = await loadRuntime();
     const accessCookie = await unlock(setupRouter);
     const flow = await startFlow(setupRouter, accessCookie);
 
@@ -179,12 +167,12 @@ describe("GitHub App manifest callback state", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/valid-code/conversions");
     expect(
-      rawSqlite.prepare("SELECT value FROM instance_settings WHERE key = ?").get("GITHUB_APP_ID"),
+      await sqlGet("SELECT value FROM instance_settings WHERE key = $1", ["GITHUB_APP_ID"]),
     ).toMatchObject({ value: "42" });
     expect(
-      rawSqlite
-        .prepare("SELECT value FROM instance_settings WHERE key = ?")
-        .get("GITHUB_APP_OAUTH_CALLBACK_URL"),
+      await sqlGet("SELECT value FROM instance_settings WHERE key = $1", [
+        "GITHUB_APP_OAUTH_CALLBACK_URL",
+      ]),
     ).toEqual({ value: "http://quillra.test/api/github/connect/callback" });
   });
 

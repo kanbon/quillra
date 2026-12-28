@@ -1,64 +1,49 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../../lib/auth.js";
+import { sqlGet, sqlRun, useFreshDatabase } from "../../test-support/database.js";
 
-const originalDatabaseUrl = process.env.DATABASE_URL;
 const originalAuthSecret = process.env.BETTER_AUTH_SECRET;
 const originalEncryptionKey = process.env.QUILLRA_ENCRYPTION_KEY;
-
-let tempDirectory: string;
-let openDatabase: typeof import("../../db/index.js")["rawSqlite"] | null = null;
 
 function restoreEnv(key: string, value: string | undefined) {
   if (value === undefined) delete process.env[key];
   else process.env[key] = value;
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-project-binding-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.BETTER_AUTH_SECRET = "project-binding-test-secret";
   process.env.QUILLRA_ENCRYPTION_KEY = "c".repeat(64);
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetModules();
-  restoreEnv("DATABASE_URL", originalDatabaseUrl);
   restoreEnv("BETTER_AUTH_SECRET", originalAuthSecret);
   restoreEnv("QUILLRA_ENCRYPTION_KEY", originalEncryptionKey);
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 async function createApp() {
   vi.resetModules();
-  const [{ rawSqlite }, { crudRouter }, { encryptSecret }] = await Promise.all([
-    import("../../db/index.js"),
+  const [{ crudRouter }, { encryptSecret }] = await Promise.all([
     import("./crud.js"),
     import("../../services/crypto.js"),
   ]);
-  openDatabase = rawSqlite;
-  const now = Date.now();
-  rawSqlite
-    .prepare(
-      `INSERT INTO user
-        (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run("user-1", "Alice", "alice@example.com", 1, "member", now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO github_user_connections
-        (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    .run("user-1", "1", "alice", encryptSecret("user-token"), now, now);
+  const now = new Date();
+  await sqlRun(
+    `INSERT INTO "user"
+      (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    ["user-1", "Alice", "alice@example.com", true, "member", now, now],
+  );
+  await sqlRun(
+    `INSERT INTO github_user_connections
+      (user_id, github_user_id, github_login, access_token, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    ["user-1", "1", "alice", encryptSecret("user-token"), now, now],
+  );
 
   type TestVariables = {
     user: SessionUser | null;
@@ -75,7 +60,7 @@ async function createApp() {
     await next();
   });
   app.route("/projects", crudRouter);
-  return { app, rawSqlite };
+  return { app };
 }
 
 function stubGithub() {
@@ -127,7 +112,7 @@ function stubGithub() {
 
 describe("project GitHub bindings", () => {
   it("ignores a client-supplied repo name and persists GitHub's immutable binding", async () => {
-    const { app, rawSqlite } = await createApp();
+    const { app } = await createApp();
     stubGithub();
 
     const response = await app.request("/projects", {
@@ -144,26 +129,26 @@ describe("project GitHub bindings", () => {
     expect(response.status).toBe(201);
     const { id } = (await response.json()) as { id: string };
     expect(
-      rawSqlite
-        .prepare(
-          `SELECT github_repo_full_name, github_installation_id, github_repository_id
-             FROM projects WHERE id = ?`,
-        )
-        .get(id),
+      await sqlGet(
+        `SELECT github_repo_full_name, github_installation_id, github_repository_id
+           FROM projects WHERE id = $1`,
+        [id],
+      ),
     ).toEqual({
       github_repo_full_name: "alice/canonical-site",
       github_installation_id: "11",
       github_repository_id: "101",
     });
 
-    const membership = rawSqlite
-      .prepare("SELECT user_id, role FROM project_members WHERE project_id = ?")
-      .get(id);
+    const membership = await sqlGet(
+      "SELECT user_id, role FROM project_members WHERE project_id = $1",
+      [id],
+    );
     expect(membership).toEqual({ user_id: "user-1", role: "admin" });
   });
 
   it("rejects read-only repositories and generic repository rebinding", async () => {
-    const { app, rawSqlite } = await createApp();
+    const { app } = await createApp();
     stubGithub();
 
     const readOnly = await app.request("/projects", {
@@ -177,23 +162,21 @@ describe("project GitHub bindings", () => {
       }),
     });
     expect(readOnly.status).toBe(403);
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM projects").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM projects")).toEqual({
       count: 0,
     });
 
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects
-          (id, name, github_repo_full_name, github_installation_id, github_repository_id)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("project-1", "Existing", "alice/canonical-site", "11", "101");
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role)
-         VALUES (?, ?, ?, ?)`,
-      )
-      .run("member-1", "project-1", "user-1", "admin");
+    await sqlRun(
+      `INSERT INTO projects
+        (id, name, github_repo_full_name, github_installation_id, github_repository_id)
+       VALUES ($1, $2, $3, $4, $5)`,
+      ["project-1", "Existing", "alice/canonical-site", "11", "101"],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role)
+       VALUES ($1, $2, $3, $4)`,
+      ["member-1", "project-1", "user-1", "admin"],
+    );
 
     const bypass = await app.request("/projects/project-1", {
       method: "PATCH",
@@ -202,12 +185,12 @@ describe("project GitHub bindings", () => {
     });
     expect(bypass.status).toBe(400);
     expect(
-      rawSqlite.prepare("SELECT github_repo_full_name FROM projects WHERE id = ?").get("project-1"),
+      await sqlGet("SELECT github_repo_full_name FROM projects WHERE id = $1", ["project-1"]),
     ).toEqual({ github_repo_full_name: "alice/canonical-site" });
   });
 
   it("reports GitHub provider failures without claiming the user lacks write access", async () => {
-    const { app, rawSqlite } = await createApp();
+    const { app } = await createApp();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ message: "unavailable" }, { status: 503 })),
@@ -229,27 +212,25 @@ describe("project GitHub bindings", () => {
       code: "github_provider_error",
       error: "GitHub is temporarily unavailable. Try again.",
     });
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM projects").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM projects")).toEqual({
       count: 0,
     });
   });
 
   it("increments the binding generation across an A to B to A rebind", async () => {
-    const { app, rawSqlite } = await createApp();
+    const { app } = await createApp();
     stubGithub();
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects
-          (id, name, github_repo_full_name, github_installation_id, github_repository_id)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("project-1", "Existing", "alice/canonical-site", "11", "101");
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role)
-         VALUES (?, ?, ?, ?)`,
-      )
-      .run("member-1", "project-1", "user-1", "admin");
+    await sqlRun(
+      `INSERT INTO projects
+        (id, name, github_repo_full_name, github_installation_id, github_repository_id)
+       VALUES ($1, $2, $3, $4, $5)`,
+      ["project-1", "Existing", "alice/canonical-site", "11", "101"],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role)
+       VALUES ($1, $2, $3, $4)`,
+      ["member-1", "project-1", "user-1", "admin"],
+    );
 
     for (const repositoryId of ["103", "101"]) {
       const response = await app.request("/projects/project-1/github/rebind", {
@@ -265,12 +246,11 @@ describe("project GitHub bindings", () => {
     }
 
     expect(
-      rawSqlite
-        .prepare(
-          `SELECT github_repository_id, github_binding_generation
-             FROM projects WHERE id = ?`,
-        )
-        .get("project-1"),
+      await sqlGet(
+        `SELECT github_repository_id, github_binding_generation
+           FROM projects WHERE id = $1`,
+        ["project-1"],
+      ),
     ).toEqual({
       github_repository_id: "101",
       github_binding_generation: 3,

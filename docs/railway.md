@@ -23,12 +23,14 @@ state to an ephemeral filesystem.
    /app/packages/api/data
    ```
 
-   Do not mount it at `/data`. The image stores SQLite, its WAL, encrypted
-   instance settings, uploaded assets, and credential-free project working
-   copies below the application data directory.
-4. Add stable secrets as Railway service variables:
+   Do not mount it at `/data`. The image stores uploaded assets, agent session
+   transcripts, and credential-free project working copies below the
+   application data directory.
+4. Add a Railway Postgres database to the project and reference it from the
+   Quillra service, together with the stable secrets:
 
    ```text
+   DATABASE_URL=${{Postgres.DATABASE_URL}}
    BETTER_AUTH_SECRET=<at least 32 random bytes>
    QUILLRA_ENCRYPTION_KEY=<64 lowercase hexadecimal characters>
    QUILLRA_SETUP_TOKEN=<unguessable operator token>
@@ -37,8 +39,8 @@ state to an ephemeral filesystem.
    Keep all three stable across deploys and backups. Losing the encryption key
    makes stored E2B, GitHub, Anthropic, and email credentials unreadable.
 5. Keep the service at **one replica** and leave Serverless/Sleep disabled.
-   SQLite, project locks, WebSockets, agent runs, and sandbox lifecycle state
-   belong to one control-plane process. Railway also does not support replicas
+   Project locks, WebSockets, agent runs, sandbox lifecycle state, and the
+   project working copies on the Volume belong to one control-plane process. Railway also does not support replicas
    for services with a Volume.
 6. Deploy and open the generated domain. Enter `QUILLRA_SETUP_TOKEN`, then let
    the browser wizard configure:
@@ -66,8 +68,9 @@ state to an ephemeral filesystem.
    deployed service's **Variables** tab in Railway and copy that value into the
    first-access screen.
 
-`DATABASE_URL=file:./data/cms.sqlite` and
-`WORKSPACE_DIR=./data/workspaces` are the correct image defaults. Railway
+`WORKSPACE_DIR=./data/workspaces` and `QUILLRA_DATA_DIR=./data` are the correct
+image defaults. Quillra refuses to start on Railway without a Postgres
+`DATABASE_URL`, and it creates and upgrades its schema on boot. Railway
 provides `PORT`; Quillra listens on `0.0.0.0:$PORT`. The configured healthcheck
 is `/api/setup/status`, which returns successfully before setup is complete.
 
@@ -166,7 +169,8 @@ dependency downloads happen inside it, but it receives no control-plane
 credentials. Quillra has neither a direct-to-project ingress fallback nor a
 local execution fallback.
 
-Back up the whole Railway Volume with the service stopped and keep all three
-generated control-plane secrets stable. The backup contains SQLite, uploaded
-assets, and local Git/draft state. E2B sandboxes are execution state, not the
+Back up the Postgres database and the whole Railway Volume with the service
+stopped, and keep all three generated control-plane secrets stable. The
+database holds users, projects, chats, usage, and encrypted settings; the
+Volume holds uploaded assets and local Git/draft state. E2B sandboxes are execution state, not the
 durable source of truth.

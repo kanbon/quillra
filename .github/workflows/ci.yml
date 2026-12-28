@@ -17,6 +17,24 @@ jobs:
   check:
     name: Check, E2E, container
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: quillra
+          POSTGRES_PASSWORD: quillra
+          POSTGRES_DB: quillra
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username quillra --dbname quillra"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # Unit, integration and E2E runs create their own throwaway databases on
+      # this server.
+      TEST_DATABASE_URL: postgres://quillra:quillra@127.0.0.1:5432/quillra
     steps:
       - uses: actions/checkout@v4
 
@@ -54,7 +72,9 @@ jobs:
           }
           trap cleanup EXIT
           docker run --detach --name quillra-ci-smoke --publish 3000:3000 \
+            --add-host host.docker.internal:host-gateway \
             --volume quillra-ci-data:/app/packages/api/data \
+            --env DATABASE_URL=postgres://quillra:quillra@host.docker.internal:5432/quillra \
             --env PORT=3000 \
             --env RAILWAY_DEPLOYMENT_ID=quillra-ci \
             --env RAILWAY_PUBLIC_DOMAIN=quillra-ci.example.test \
@@ -82,14 +102,14 @@ jobs:
             const status = readFileSync("/proc/1/status", "utf8");
             const uid = Number(status.match(/^Uid:\s+(\d+)/m)?.[1]);
             if (uid !== 1000) throw new Error(`API is running as uid ${uid}`);
-            await Promise.all([import("better-sqlite3"), import("sharp"), import("e2b")]);
+            await Promise.all([import("pg"), import("sharp"), import("e2b")]);
           '
           docker exec --user node quillra-ci-smoke sh -lc '
             test "$HOME" = /home/node
             test -w "$HOME"
             test -w "$HOME/.cache"
-            test -f /app/packages/api/data/cms.sqlite
-            test "$(stat -c %u /app/packages/api/data/cms.sqlite)" = 1000
+            test -d /app/packages/api/drizzle
+            test "$(stat -c %u /app/packages/api/data)" = 1000
             test -d /app/packages/api/data/workspaces
             git --version
           '

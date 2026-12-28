@@ -132,7 +132,7 @@ export const clientsRouter = new Hono()
     // Client access has no server-token recovery path. Refuse before looking
     // up membership so a disabled mailer cannot leak whether an address is a
     // client, and never persist or return a code that was not delivered.
-    if (!await isMailerEnabled()) {
+    if (!(await isMailerEnabled())) {
       return c.json(
         { error: "Email sign-in is unavailable because email delivery is not configured." },
         503,

@@ -17,9 +17,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { resolveDataDirectory } from "../lib/data-directory.js";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { ProjectRole } from "../db/app-schema.js";
+import { resolveDataDirectory } from "../lib/data-directory.js";
 import { buildAgentDiagnosticsMcpServer } from "./agent-diagnostics-tools.js";
 import { AGENT_BASH_TOOL_ALIAS, buildAgentExecutionMcpServer } from "./agent-execution-tools.js";
 import { buildCanUseTool } from "./agent-permissions.js";

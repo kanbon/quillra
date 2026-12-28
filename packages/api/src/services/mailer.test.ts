@@ -1,10 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useFreshDatabase } from "../test-support/database.js";
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "QUILLRA_ENCRYPTION_KEY",
   "EMAIL_PROVIDER",
   "EMAIL_FROM",
@@ -12,9 +9,6 @@ const CONTROLLED_ENV_KEYS = [
 ] as const;
 
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
-
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
 
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
@@ -30,8 +24,6 @@ function restoreEnvironment() {
 async function sendMessage() {
   vi.resetModules();
   const { sendEmail } = await import("./mailer.js");
-  const { rawSqlite } = await import("../db/index.js");
-  openDatabase = rawSqlite;
   const send = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
     Response.json({ id: "email-1" }),
   );
@@ -49,21 +41,17 @@ async function sendMessage() {
   return JSON.parse(String(request?.body)) as Record<string, unknown>;
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-mailer-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.EMAIL_PROVIDER = "resend";
   process.env.RESEND_API_KEY = "re_mailer_test_placeholder";
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.unstubAllGlobals();
   vi.resetModules();
   restoreEnvironment();
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 describe("transactional email envelope", () => {

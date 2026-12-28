@@ -17,7 +17,6 @@ import { user } from "../db/auth-schema.js";
 import { db } from "../db/index.js";
 import { decryptSecret, encryptSecret, isEncryptedV1 } from "./crypto.js";
 
-
 /** Keys the wizard is allowed to set. Anything else is rejected. */
 export const SETTABLE_KEYS = [
   "ANTHROPIC_API_KEY",

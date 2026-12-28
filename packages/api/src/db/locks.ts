@@ -10,6 +10,9 @@ import type { Transaction } from "./index.js";
  * the first one commits or rolls back. The lock is released automatically at
  * the end of the transaction.
  */
-export async function lockForTransaction(transaction: Transaction, resource: string): Promise<void> {
+export async function lockForTransaction(
+  transaction: Transaction,
+  resource: string,
+): Promise<void> {
   await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${resource}, 0))`);
 }

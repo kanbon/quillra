@@ -1,21 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../../lib/auth.js";
+import { sqlGet, sqlRun, useFreshDatabase } from "../../test-support/database.js";
 
-const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
-  "BETTER_AUTH_SECRET",
-  "QUILLRA_ENCRYPTION_KEY",
-  "NODE_ENV",
-] as const;
+const CONTROLLED_ENV_KEYS = ["BETTER_AUTH_SECRET", "QUILLRA_ENCRYPTION_KEY", "NODE_ENV"] as const;
 
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
-
-let tempDirectory: string;
-let openDatabase: typeof import("../../db/index.js")["rawSqlite"] | null = null;
 
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
@@ -25,39 +15,31 @@ function restoreEnvironment() {
   }
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-client-scope-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.BETTER_AUTH_SECRET = "quillra-client-scope-test-auth-secret";
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.NODE_ENV = "test";
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.resetModules();
   restoreEnvironment();
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 async function createClientApp() {
   vi.resetModules();
-  const [{ rawSqlite }, { projectsRouter }, { githubRouter }, { teamRouter }] = await Promise.all([
-    import("../../db/index.js"),
+  const [{ projectsRouter }, { githubRouter }, { teamRouter }] = await Promise.all([
     import("./index.js"),
     import("../github.js"),
     import("../team.js"),
   ]);
-  openDatabase = rawSqlite;
-  const now = Date.now();
+  const now = new Date();
 
-  rawSqlite
-    .prepare(
-      `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-       VALUES (?, ?, ?, 1, ?, ?), (?, ?, ?, 1, ?, ?)`,
-    )
-    .run(
+  await sqlRun(
+    `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, true, $4, $5), ($6, $7, $8, true, $9, $10)`,
+    [
       "client-1",
       "Client One",
       "client@example.com",
@@ -68,13 +50,12 @@ async function createClientApp() {
       "other@example.com",
       now,
       now,
-    );
-  rawSqlite
-    .prepare(
-      `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)`,
-    )
-    .run(
+    ],
+  );
+  await sqlRun(
+    `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5), ($6, $7, $8, $9, $10)`,
+    [
       "project-1",
       "Pinned project",
       "example/pinned",
@@ -85,13 +66,12 @@ async function createClientApp() {
       "example/other",
       now,
       now,
-    );
-  rawSqlite
-    .prepare(
-      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-       VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)`,
-    )
-    .run(
+    ],
+  );
+  await sqlRun(
+    `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+     VALUES ($1, $2, $3, $4, $5), ($6, $7, $8, $9, $10), ($11, $12, $13, $14, $15)`,
+    [
       "member-pinned",
       "project-1",
       "client-1",
@@ -107,7 +87,8 @@ async function createClientApp() {
       "client-2",
       "client",
       now,
-    );
+    ],
+  );
 
   const sessionUser = {
     id: "client-1",
@@ -127,12 +108,12 @@ async function createClientApp() {
   app.route("/projects", projectsRouter);
   app.route("/github", githubRouter);
   app.route("/team", teamRouter);
-  return { app, rawSqlite };
+  return { app };
 }
 
 describe("project-scoped client sessions", () => {
   it("lists only the pinned project and blocks cross-project REST access", async () => {
-    const { app, rawSqlite } = await createClientApp();
+    const { app } = await createClientApp();
 
     const list = await app.request("/projects");
     expect(list.status).toBe(200);
@@ -162,7 +143,7 @@ describe("project-scoped client sessions", () => {
       }),
     });
     expect(create.status).toBe(403);
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM projects").get()).toEqual({ count: 2 });
+    expect(await sqlGet("SELECT count(*)::int AS count FROM projects")).toEqual({ count: 2 });
   });
 
   it("blocks private GitHub discovery but leaves the framework catalog public", async () => {
@@ -204,15 +185,13 @@ describe("project-scoped client sessions", () => {
   });
 
   it("shows clients only messages and costs from their own conversations", async () => {
-    const { app, rawSqlite } = await createClientApp();
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO conversations
-           (id, project_id, created_by_user_id, title, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+    const { app } = await createClientApp();
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO conversations
+         (id, project_id, created_by_user_id, title, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6), ($7, $8, $9, $10, $11, $12)`,
+      [
         "own-conversation",
         "project-1",
         "client-1",
@@ -225,13 +204,12 @@ describe("project-scoped client sessions", () => {
         "Theirs",
         now,
         now,
-      );
-    rawSqlite
-      .prepare(
-        `INSERT INTO messages (project_id, conversation_id, user_id, role, content, created_at)
-         VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO messages (project_id, conversation_id, user_id, role, content, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6), ($7, $8, $9, $10, $11, $12)`,
+      [
         "project-1",
         "own-conversation",
         "client-1",
@@ -244,13 +222,12 @@ describe("project-scoped client sessions", () => {
         "user",
         "other client's message",
         now,
-      );
-    rawSqlite
-      .prepare(
-        `INSERT INTO agent_runs (id, project_id, conversation_id, user_id, cost_usd)
-         VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)`,
-      )
-      .run(
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO agent_runs (id, project_id, conversation_id, user_id, cost_usd)
+       VALUES ($1, $2, $3, $4, $5), ($6, $7, $8, $9, $10)`,
+      [
         "own-run",
         "project-1",
         "own-conversation",
@@ -261,14 +238,13 @@ describe("project-scoped client sessions", () => {
         "other-conversation",
         "client-2",
         "99.00",
-      );
-    rawSqlite
-      .prepare(
-        `INSERT INTO chat_events
-           (event_id, project_id, conversation_id, turn_id, turn_sequence, kind, content, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO chat_events
+         (event_id, project_id, conversation_id, turn_id, turn_sequence, kind, content, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8), ($9, $10, $11, $12, $13, $14, $15, $16)`,
+      [
         "own-event",
         "project-1",
         "own-conversation",
@@ -285,7 +261,8 @@ describe("project-scoped client sessions", () => {
         "user",
         "other client's message",
         now,
-      );
+      ],
+    );
 
     const messages = await app.request("/projects/project-1/messages");
     expect(messages.status).toBe(200);
@@ -326,37 +303,35 @@ describe("project-scoped client sessions", () => {
   });
 
   it("returns complete conversation history and paginates durable events by cursor", async () => {
-    const { app, rawSqlite } = await createClientApp();
+    const { app } = await createClientApp();
     const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO conversations
-           (id, project_id, created_by_user_id, title, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("long-conversation", "project-1", "client-1", "Long history", now, now);
+    await sqlRun(
+      `INSERT INTO conversations
+         (id, project_id, created_by_user_id, title, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["long-conversation", "project-1", "client-1", "Long history", new Date(now), new Date(now)],
+    );
 
-    const insertMessage = rawSqlite.prepare(
-      `INSERT INTO messages
-         (project_id, conversation_id, user_id, role, content, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    );
-    const insertEvent = rawSqlite.prepare(
-      `INSERT INTO chat_events
-         (event_id, project_id, conversation_id, turn_id, turn_sequence, kind, content, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    rawSqlite.transaction(() => {
-      for (let index = 0; index < 105; index++) {
-        insertMessage.run(
+    // Rows are inserted one by one so the identity ids follow the loop order.
+    for (let index = 0; index < 105; index++) {
+      await sqlRun(
+        `INSERT INTO messages
+           (project_id, conversation_id, user_id, role, content, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
           "project-1",
           "long-conversation",
           "client-1",
           "user",
           `message-${index}`,
-          now + index,
-        );
-        insertEvent.run(
+          new Date(now + index),
+        ],
+      );
+      await sqlRun(
+        `INSERT INTO chat_events
+           (event_id, project_id, conversation_id, turn_id, turn_sequence, kind, content, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
           `event-${index}`,
           "project-1",
           "long-conversation",
@@ -364,10 +339,10 @@ describe("project-scoped client sessions", () => {
           index,
           "user",
           `message-${index}`,
-          now + index,
-        );
-      }
-    })();
+          new Date(now + index),
+        ],
+      );
+    }
 
     const completeResponse = await app.request(
       "/projects/project-1/messages?conversationId=long-conversation",

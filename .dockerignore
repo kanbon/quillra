@@ -12,10 +12,6 @@ packages/api/data
 .env.*
 **/.env
 **/.env.*
-*.sqlite
-*.sqlite-journal
-*.sqlite-wal
-*.sqlite-shm
 .playwright-mcp
 playwright-report
 test-results

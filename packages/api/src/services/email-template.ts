@@ -47,8 +47,10 @@ export type RenderOptions = {
   brand?: EmailBrand;
 };
 
-export async function renderBrandedEmail(opts: RenderOptions): Promise<{ html: string; text: string }> {
-  const requestedBrand: EmailBrand = opts.brand ?? await getInstanceBrand();
+export async function renderBrandedEmail(
+  opts: RenderOptions,
+): Promise<{ html: string; text: string }> {
+  const requestedBrand: EmailBrand = opts.brand ?? (await getInstanceBrand());
   const brand = {
     ...requestedBrand,
     accentColor: normalizeBrandAccent(requestedBrand.accentColor),

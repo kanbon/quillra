@@ -52,7 +52,7 @@ import {
   SETTABLE_KEYS,
   type SettableKey,
   getSetupStatus,
-  setInstanceSetting,
+  setInstanceSettingsAtomically,
 } from "../services/instance-settings.js";
 import { resetMailer } from "../services/mailer.js";
 
@@ -273,7 +273,7 @@ export const setupRouter = new Hono<{ Variables: Variables }>()
         ok: true,
         e2b: configured.status,
         verification: configured.verification,
-        status: { ...await getSetupStatus(), access: "granted" as const },
+        status: { ...(await getSetupStatus()), access: "granted" as const },
       });
     } catch (error) {
       if (error instanceof E2bConfigurationError) {
@@ -329,12 +329,16 @@ export const setupRouter = new Hono<{ Variables: Variables }>()
       if (!allowed.has(k as SettableKey)) continue;
       writes.push({ key: k as SettableKey, value: v });
     }
-    for (const w of writes) await setInstanceSetting(w.key, w.value);
+    // One transaction, so a concurrent status read never sees half of a save.
+    await setInstanceSettingsAtomically(writes);
 
     // Mailer may have new SMTP/Resend config, reset its cached transport
     resetMailer();
 
-    return c.json({ ok: true, status: { ...await getSetupStatus(), access: "granted" as const } });
+    return c.json({
+      ok: true,
+      status: { ...(await getSetupStatus()), access: "granted" as const },
+    });
   })
   /**
    * GitHub App Manifest flow, step 1: emit an HTML page with a form that

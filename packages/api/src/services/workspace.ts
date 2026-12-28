@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
-import { simpleGit } from "simple-git";
 import { eq } from "drizzle-orm";
+import { simpleGit } from "simple-git";
 import { projects } from "../db/app-schema.js";
 import { db } from "../db/index.js";
 import { ensureProjectDirectory, ensureProjectGitExclude } from "../lib/project-files.js";
@@ -806,7 +806,9 @@ export async function destroyProjectExecution(
   expectedBindingGeneration: number,
 ): Promise<void> {
   await stopPreviewAndWait(projectId, expectedBindingGeneration);
-  await getDefaultE2BRuntime().destroyProject(await projectFence(projectId, expectedBindingGeneration));
+  await getDefaultE2BRuntime().destroyProject(
+    await projectFence(projectId, expectedBindingGeneration),
+  );
   activePreviewLaunches.delete(projectId);
   previewProcesses.delete(projectId);
   lastPreviewExits.delete(projectId);

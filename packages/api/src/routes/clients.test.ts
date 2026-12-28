@@ -1,11 +1,8 @@
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "BETTER_AUTH_SECRET",
   "QUILLRA_ENCRYPTION_KEY",
   "EMAIL_PROVIDER",
@@ -16,9 +13,6 @@ const CONTROLLED_ENV_KEYS = [
 
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
 const TEST_AUTH_SECRET = "quillra-client-login-test-auth-secret";
-
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
 
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
@@ -55,9 +49,8 @@ function deliveredEmails(send: ReturnType<typeof mockResend>) {
   );
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-client-login-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.BETTER_AUTH_SECRET = TEST_AUTH_SECRET;
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.EMAIL_PROVIDER = "none";
@@ -69,12 +62,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.unstubAllGlobals();
   vi.resetModules();
   restoreEnvironment();
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 describe("client login codes", () => {
@@ -83,35 +73,35 @@ describe("client login codes", () => {
     process.env.BETTER_AUTH_URL = "https://quillra.example";
     vi.resetModules();
     const { clientsRouter } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
     const { hashOtpCode } = await import("../lib/otp.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("project-1", "Example", "example/repo", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, ?, ?)`,
-      )
-      .run("client-1", "Client", "client@example.com", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES (?, ?, ?, 'client', ?)`,
-      )
-      .run("membership-1", "project-1", "client-1", now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO client_login_codes
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+      ["project-1", "Example", "example/repo", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, $4, $5)`,
+      ["client-1", "Client", "client@example.com", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ($1, $2, $3, 'client', $4)`,
+      ["membership-1", "project-1", "client-1", now],
+    );
+    await sqlRun(
+      `INSERT INTO client_login_codes
            (id, project_id, email, code_hash, expires_at, attempts)
-         VALUES (?, ?, ?, ?, ?, 0)`,
-      )
-      .run("client-code-1", "project-1", "client@example.com", hashOtpCode("123456"), now + 60_000);
+         VALUES ($1, $2, $3, $4, $5, 0)`,
+      [
+        "client-code-1",
+        "project-1",
+        "client@example.com",
+        hashOtpCode("123456"),
+        new Date(now.getTime() + 60_000),
+      ],
+    );
 
     const verified = await clientsRouter.request("/verify-code", {
       method: "POST",
@@ -126,9 +116,9 @@ describe("client login codes", () => {
     expect(verified.status).toBe(200);
     expect(verified.headers.get("set-cookie")).toContain("__Host-quillra_client_session=");
     expect(verified.headers.get("set-cookie")).toContain("Secure");
-    const { token } = rawSqlite
-      .prepare("SELECT token FROM client_sessions WHERE user_id = ?")
-      .get("client-1") as { token: string };
+    const { token } = (await sqlGet("SELECT token FROM client_sessions WHERE user_id = $1", [
+      "client-1",
+    ])) as { token: string };
 
     const logout = await clientsRouter.request("/logout", {
       method: "POST",
@@ -138,7 +128,7 @@ describe("client login codes", () => {
     expect(logout.status).toBe(200);
     expect(logout.headers.get("set-cookie")).toContain("__Host-quillra_client_session=");
     expect(logout.headers.get("set-cookie")).toContain("Secure");
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM client_sessions").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM client_sessions")).toEqual({
       count: 0,
     });
   });
@@ -146,8 +136,6 @@ describe("client login codes", () => {
   it("treats an anonymous client session probe as an expected empty state", async () => {
     vi.resetModules();
     const { clientsRouter } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
 
     const response = await clientsRouter.request("/me");
 
@@ -158,23 +146,20 @@ describe("client login codes", () => {
   it("serves an uploaded project logo anonymously with an image content type", async () => {
     vi.resetModules();
     const { clientsRouter } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO projects
            (id, name, github_repo_full_name, logo_url, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
         "project-logo",
         "Northstar",
         "example/northstar",
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
         now,
         now,
-      );
+      ],
+    );
 
     const response = await clientsRouter.request("/branding/project-logo/logo");
 
@@ -188,27 +173,22 @@ describe("client login codes", () => {
   it("does not create or disclose a code when email delivery is disabled", async () => {
     vi.resetModules();
     const { clientsRouter } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("project-1", "Example", "example/repo", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, ?, ?)`,
-      )
-      .run("client-1", "Client", "client@example.com", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES (?, ?, ?, 'client', ?)`,
-      )
-      .run("membership-1", "project-1", "client-1", now);
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+      ["project-1", "Example", "example/repo", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, $4, $5)`,
+      ["client-1", "Client", "client@example.com", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ($1, $2, $3, 'client', $4)`,
+      ["membership-1", "project-1", "client-1", now],
+    );
 
     const response = await clientsRouter.request("/request-code", {
       method: "POST",
@@ -232,7 +212,7 @@ describe("client login codes", () => {
     await expect(unknownResponse.json()).resolves.toEqual({
       error: "Email sign-in is unavailable because email delivery is not configured.",
     });
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM client_login_codes").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM client_login_codes")).toEqual({
       count: 0,
     });
   });
@@ -243,17 +223,13 @@ describe("client login codes", () => {
     const send = mockResend();
     vi.resetModules();
     const { clientsRouter } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_groups
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO project_groups
            (id, name, slug, brand_logo_url, brand_accent_color,
             brand_display_name, brand_tagline, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
         "group-1",
         "Internal client group",
         "cedar-house",
@@ -263,33 +239,31 @@ describe("client login codes", () => {
         "Thoughtful publishing, made simple.",
         now,
         now,
-      );
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO projects
            (id, name, github_repo_full_name, group_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
         "project-1",
         "internal-client-repository",
         "example/internal-client-repository",
         "group-1",
         now,
         now,
-      );
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, ?, ?)`,
-      )
-      .run("client-1", "Client", "client@example.com", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES (?, ?, ?, 'client', ?)`,
-      )
-      .run("membership-1", "project-1", "client-1", now);
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, $4, $5)`,
+      ["client-1", "Client", "client@example.com", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ($1, $2, $3, 'client', $4)`,
+      ["membership-1", "project-1", "client-1", now],
+    );
 
     const response = await clientsRouter.request("/request-code", {
       method: "POST",
@@ -318,35 +292,30 @@ describe("client login codes", () => {
     const send = mockResend();
     vi.resetModules();
     const { clientsRouter } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO projects
            (id, name, github_repo_full_name, logo_url, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
         "project-1",
         "Northstar",
         "example/northstar",
         "data:image/png;base64,iVBORw0KGgo=",
         now,
         now,
-      );
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, ?, ?)`,
-      )
-      .run("client-1", "Client", "client@example.com", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES (?, ?, ?, 'client', ?)`,
-      )
-      .run("membership-1", "project-1", "client-1", now);
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, $4, $5)`,
+      ["client-1", "Client", "client@example.com", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ($1, $2, $3, 'client', $4)`,
+      ["membership-1", "project-1", "client-1", now],
+    );
 
     const response = await clientsRouter.request("http://attacker.example/request-code", {
       method: "POST",
@@ -363,53 +332,52 @@ describe("client login codes", () => {
   it("reuses a mixed-case user and replaces conflicting team and Better Auth sessions", async () => {
     vi.resetModules();
     const { clientsRouter } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
     const { hashOtpCode } = await import("../lib/otp.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("project-1", "Example", "example/repo", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, ?, ?)`,
-      )
-      .run("client-1", "Client", "Client.User@Example.COM", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES (?, ?, ?, 'client', ?)`,
-      )
-      .run("membership-1", "project-1", "client-1", now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO team_sessions (id, user_id, token, expires_at)
-         VALUES (?, ?, ?, ?)`,
-      )
-      .run("team-session-1", "client-1", "conflicting-team-token", now + 60_000);
-    rawSqlite
-      .prepare(
-        `INSERT INTO session (id, expiresAt, token, createdAt, updatedAt, userId)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("better-session-1", now + 60_000, "conflicting-better-token", now, now, "client-1");
-    rawSqlite
-      .prepare(
-        `INSERT INTO client_login_codes
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+      ["project-1", "Example", "example/repo", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, $4, $5)`,
+      ["client-1", "Client", "Client.User@Example.COM", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ($1, $2, $3, 'client', $4)`,
+      ["membership-1", "project-1", "client-1", now],
+    );
+    await sqlRun(
+      `INSERT INTO team_sessions (id, user_id, token, expires_at)
+         VALUES ($1, $2, $3, $4)`,
+      ["team-session-1", "client-1", "conflicting-team-token", new Date(now.getTime() + 60_000)],
+    );
+    await sqlRun(
+      `INSERT INTO session (id, "expiresAt", token, "createdAt", "updatedAt", "userId")
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        "better-session-1",
+        new Date(now.getTime() + 60_000),
+        "conflicting-better-token",
+        now,
+        now,
+        "client-1",
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO client_login_codes
            (id, project_id, email, code_hash, expires_at, attempts)
-         VALUES (?, ?, ?, ?, ?, 0)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, 0)`,
+      [
         "client-code-1",
         "project-1",
         "client.user@example.com",
         hashOtpCode("123456"),
-        now + 60_000,
-      );
+        new Date(now.getTime() + 60_000),
+      ],
+    );
 
     const response = await clientsRouter.request("/verify-code", {
       method: "POST",
@@ -429,15 +397,15 @@ describe("client login codes", () => {
     expect(response.headers.get("set-cookie")).toContain("quillra_team_session=");
     expect(response.headers.get("set-cookie")).toContain("better-auth.session_token=");
     expect(
-      rawSqlite
-        .prepare("SELECT count(*) AS count FROM user WHERE lower(email) = ?")
-        .get("client.user@example.com"),
+      await sqlGet(`SELECT count(*)::int AS count FROM "user" WHERE lower(email) = $1`, [
+        "client.user@example.com",
+      ]),
     ).toEqual({ count: 1 });
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM team_sessions").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM team_sessions")).toEqual({
       count: 0,
     });
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM session").get()).toEqual({ count: 0 });
-    expect(rawSqlite.prepare("SELECT user_id AS userId FROM client_sessions").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM session")).toEqual({ count: 0 });
+    expect(await sqlGet(`SELECT user_id AS "userId" FROM client_sessions`)).toEqual({
       userId: "client-1",
     });
   });
@@ -445,42 +413,42 @@ describe("client login codes", () => {
   it("revokes an existing client session as soon as project membership is removed", async () => {
     vi.resetModules();
     const { getClientSessionFromCookie } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("project-1", "Example", "example/repo", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, ?, ?)`,
-      )
-      .run("client-1", "Client", "client@example.com", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES (?, ?, ?, 'client', ?)`,
-      )
-      .run("membership-1", "project-1", "client-1", now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO client_sessions (id, user_id, project_id, token, expires_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("client-session-1", "client-1", "project-1", "client-token", now + 60_000);
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+      ["project-1", "Example", "example/repo", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, $4, $5)`,
+      ["client-1", "Client", "client@example.com", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ($1, $2, $3, 'client', $4)`,
+      ["membership-1", "project-1", "client-1", now],
+    );
+    await sqlRun(
+      `INSERT INTO client_sessions (id, user_id, project_id, token, expires_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+      [
+        "client-session-1",
+        "client-1",
+        "project-1",
+        "client-token",
+        new Date(now.getTime() + 60_000),
+      ],
+    );
 
     await expect(getClientSessionFromCookie("client-token")).resolves.toMatchObject({
       projectId: "project-1",
       user: { id: "client-1" },
     });
-    rawSqlite.prepare("DELETE FROM project_members WHERE id = ?").run("membership-1");
+    await sqlRun("DELETE FROM project_members WHERE id = $1", ["membership-1"]);
 
     await expect(getClientSessionFromCookie("client-token")).resolves.toBeNull();
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM client_sessions").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM client_sessions")).toEqual({
       count: 0,
     });
   });
@@ -488,34 +456,28 @@ describe("client login codes", () => {
   it("clears both custom session kinds and the Better Auth session on logout", async () => {
     vi.resetModules();
     const { clientsRouter } = await import("./clients.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const expiresAt = Date.now() + 60_000;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, ?, ?)`,
-      )
-      .run("user-1", "User", "user@example.com", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO client_sessions (id, user_id, project_id, token, expires_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("client-session", "user-1", "project-1", "client-token", expiresAt);
-    rawSqlite
-      .prepare(
-        `INSERT INTO team_sessions (id, user_id, token, expires_at)
-         VALUES (?, ?, ?, ?)`,
-      )
-      .run("team-session", "user-1", "team-token", expiresAt);
-    rawSqlite
-      .prepare(
-        `INSERT INTO session (id, expiresAt, token, createdAt, updatedAt, userId)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("better-session", expiresAt, "better-token", now, now, "user-1");
+    const expiresAt = new Date(Date.now() + 60_000);
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, $4, $5)`,
+      ["user-1", "User", "user@example.com", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO client_sessions (id, user_id, project_id, token, expires_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+      ["client-session", "user-1", "project-1", "client-token", expiresAt],
+    );
+    await sqlRun(
+      `INSERT INTO team_sessions (id, user_id, token, expires_at)
+         VALUES ($1, $2, $3, $4)`,
+      ["team-session", "user-1", "team-token", expiresAt],
+    );
+    await sqlRun(
+      `INSERT INTO session (id, "expiresAt", token, "createdAt", "updatedAt", "userId")
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["better-session", expiresAt, "better-token", now, now, "user-1"],
+    );
 
     const response = await clientsRouter.request("/logout", {
       method: "POST",
@@ -528,12 +490,12 @@ describe("client login codes", () => {
     expect(response.headers.get("set-cookie")).toContain("quillra_client_session=");
     expect(response.headers.get("set-cookie")).toContain("quillra_team_session=");
     expect(response.headers.get("set-cookie")).toContain("better-auth.session_token=");
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM client_sessions").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM client_sessions")).toEqual({
       count: 0,
     });
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM team_sessions").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM team_sessions")).toEqual({
       count: 0,
     });
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM session").get()).toEqual({ count: 0 });
+    expect(await sqlGet("SELECT count(*)::int AS count FROM session")).toEqual({ count: 0 });
   });
 });

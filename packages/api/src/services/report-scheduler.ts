@@ -96,7 +96,7 @@ async function sendOneUserReport(
   }
   const totalCost = rows.reduce((s, r) => s + r.costUsd, 0);
   const totalRuns = rows.reduce((s, r) => s + r.runs, 0);
-  const org = await getInstanceSetting("INSTANCE_NAME") || "Quillra";
+  const org = (await getInstanceSetting("INSTANCE_NAME")) || "Quillra";
 
   const { html, text } = await renderBrandedEmail({
     title: `Your ${monthLabel} usage report`,
@@ -143,7 +143,7 @@ export async function reconcileMonthlyReports(): Promise<{
   mailerDisabled: boolean;
 }> {
   const targetMonth = previousMonthYmd();
-  if (!await isMailerEnabled()) {
+  if (!(await isMailerEnabled())) {
     console.warn("[reports] mailer disabled, skipping reconcile for", targetMonth);
     return { targetMonth, candidates: 0, sent: 0, skipped: 0, mailerDisabled: true };
   }

@@ -4,6 +4,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../../lib/auth.js";
+import { sqlGet, sqlRun, useFreshDatabase } from "../../test-support/database.js";
 
 const workspaceMocks = vi.hoisted(() => ({
   authenticatedGitForProject: vi.fn(),
@@ -17,7 +18,6 @@ const workspaceMocks = vi.hoisted(() => ({
 vi.mock("../../services/workspace.js", () => workspaceMocks);
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "BETTER_AUTH_SECRET",
   "QUILLRA_ENCRYPTION_KEY",
   "NODE_ENV",
@@ -27,7 +27,6 @@ const CONTROLLED_ENV_KEYS = [
 const originalEnvironment = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
 
 let tempDirectory: string;
-let openDatabase: typeof import("../../db/index.js")["rawSqlite"] | null = null;
 
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
@@ -37,9 +36,9 @@ function restoreEnvironment() {
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await useFreshDatabase();
   tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-client-publish-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
   process.env.BETTER_AUTH_SECRET = "quillra-client-publish-test-auth-secret";
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.NODE_ENV = "test";
@@ -65,8 +64,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.resetModules();
   restoreEnvironment();
   rmSync(tempDirectory, { recursive: true, force: true });
@@ -74,36 +71,31 @@ afterEach(() => {
 
 async function createClientApp() {
   vi.resetModules();
-  const [{ rawSqlite }, { publishRouter }, { githubRouter }] = await Promise.all([
-    import("../../db/index.js"),
+  const [{ publishRouter }, { githubRouter }] = await Promise.all([
     import("./publish.js"),
     import("../github.js"),
   ]);
-  openDatabase = rawSqlite;
-  const now = Date.now();
+  const now = new Date();
 
-  rawSqlite
-    .prepare(
-      `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-       VALUES ('client-1', 'Client One', 'client@example.com', 1, ?, ?)`,
-    )
-    .run(now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO projects
-         (id, name, github_repo_full_name, github_installation_id, github_repository_id,
-          default_branch, created_at, updated_at)
-       VALUES
-         ('project-1', 'Pinned project', 'example/pinned', '11', '101', 'main', ?, ?),
-         ('project-2', 'Other project', 'example/other', '22', '202', 'main', ?, ?)`,
-    )
-    .run(now, now, now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-       VALUES ('member-pinned', 'project-1', 'client-1', 'client', ?)`,
-    )
-    .run(now);
+  await sqlRun(
+    `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+     VALUES ('client-1', 'Client One', 'client@example.com', true, $1, $2)`,
+    [now, now],
+  );
+  await sqlRun(
+    `INSERT INTO projects
+       (id, name, github_repo_full_name, github_installation_id, github_repository_id,
+        default_branch, created_at, updated_at)
+     VALUES
+       ('project-1', 'Pinned project', 'example/pinned', '11', '101', 'main', $1, $2),
+       ('project-2', 'Other project', 'example/other', '22', '202', 'main', $3, $4)`,
+    [now, now, now, now],
+  );
+  await sqlRun(
+    `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+     VALUES ('member-pinned', 'project-1', 'client-1', 'client', $1)`,
+    [now],
+  );
 
   type Variables = {
     user: SessionUser | null;
@@ -122,16 +114,16 @@ async function createClientApp() {
   app.route("/projects", publishRouter);
   app.route("/github", githubRouter);
 
-  return { app, rawSqlite };
+  return { app };
 }
 
 describe("client publish access", () => {
   it("publishes the pinned project through the App without personal GitHub access", async () => {
-    const { app, rawSqlite } = await createClientApp();
+    const { app } = await createClientApp();
 
-    expect(
-      rawSqlite.prepare("SELECT count(*) AS count FROM github_user_connections").get(),
-    ).toEqual({ count: 0 });
+    expect(await sqlGet("SELECT count(*)::int AS count FROM github_user_connections")).toEqual({
+      count: 0,
+    });
 
     const publish = await app.request("/projects/project-1/publish", { method: "POST" });
     expect(publish.status).toBe(200);
@@ -164,8 +156,8 @@ describe("client publish access", () => {
     expect((await app.request("/github/repos")).status).toBe(403);
     expect((await app.request("/github/connection", { method: "DELETE" })).status).toBe(403);
 
-    expect(
-      rawSqlite.prepare("SELECT count(*) AS count FROM github_user_connections").get(),
-    ).toEqual({ count: 0 });
+    expect(await sqlGet("SELECT count(*)::int AS count FROM github_user_connections")).toEqual({
+      count: 0,
+    });
   });
 });

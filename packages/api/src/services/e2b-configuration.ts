@@ -73,13 +73,13 @@ function normalizeTemplateId(value: string | null | undefined): string | undefin
 export async function getE2bConfigurationStatus(): Promise<E2bConfigurationStatus> {
   const setupStatus = await getSetupStatus();
   const key = setupStatus.values.E2B_API_KEY ?? { set: false, source: "none" as const };
-  const enabled = await getInstanceSetting("E2B_ENABLED") === "true";
+  const enabled = (await getInstanceSetting("E2B_ENABLED")) === "true";
   const verifiedAt = await getInstanceSetting("E2B_VERIFIED_AT");
   return {
     configured: key.set,
     enabled: key.set && enabled,
     source: key.source,
-    templateId: await getInstanceSetting("E2B_TEMPLATE_ID") ?? null,
+    templateId: (await getInstanceSetting("E2B_TEMPLATE_ID")) ?? null,
     verifiedAt: verifiedAt && !Number.isNaN(Date.parse(verifiedAt)) ? verifiedAt : null,
   };
 }
@@ -118,7 +118,7 @@ export function configureE2b(input: {
       );
     }
 
-    const wasEnabled = await getInstanceSetting("E2B_ENABLED") === "true";
+    const wasEnabled = (await getInstanceSetting("E2B_ENABLED")) === "true";
     const configurationChanged =
       Boolean(providedApiKey && providedApiKey !== existingApiKey) ||
       templateId !== existingTemplateId;
@@ -164,7 +164,7 @@ export function configureE2b(input: {
         );
       }
     } else {
-      commit();
+      await commit();
     }
 
     return { status: await getE2bConfigurationStatus(), verification };
@@ -174,7 +174,7 @@ export function configureE2b(input: {
 export function resetE2b(): Promise<E2bConfigurationStatus> {
   return serializeMutation(async () => {
     const apiKey = await getInstanceSetting("E2B_API_KEY");
-    const enabled = await getInstanceSetting("E2B_ENABLED") === "true";
+    const enabled = (await getInstanceSetting("E2B_ENABLED")) === "true";
     const commit = async () => {
       await setInstanceSettingsAtomically([
         { key: "E2B_ENABLED", value: "false" },
@@ -193,7 +193,7 @@ export function resetE2b(): Promise<E2bConfigurationStatus> {
         );
       }
     } else {
-      commit();
+      await commit();
     }
     return getE2bConfigurationStatus();
   });

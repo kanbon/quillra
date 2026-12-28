@@ -31,7 +31,7 @@ export async function sendWarnAlert(opts: {
   hardUsd: number | null;
   monthLabel: string;
 }): Promise<void> {
-  if (!await isMailerEnabled()) {
+  if (!(await isMailerEnabled())) {
     console.warn("[usage-alerts] mailer disabled, skipping warn email for", opts.who.email);
     return;
   }
@@ -75,7 +75,7 @@ export async function sendHardCapAlert(opts: {
   hardUsd: number;
   monthLabel: string;
 }): Promise<void> {
-  if (!await isMailerEnabled()) {
+  if (!(await isMailerEnabled())) {
     console.warn("[usage-alerts] mailer disabled, skipping cap email for", opts.who.email);
     return;
   }

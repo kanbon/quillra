@@ -1,13 +1,14 @@
 # Deploy and Host Quillra with Railway
 
 Quillra is a self-hosted, AI-first CMS for teams and their clients. This
-template deploys the Quillra control plane as one Railway service with durable
-SQLite storage, while project dependencies, generated code, commands, and
+template deploys the Quillra control plane as one Railway service with a
+Postgres database and a persistent Volume, while project dependencies, generated code, commands, and
 preview servers run in isolated E2B sandboxes.
 
 ## About Hosting Quillra
 
-The template creates one public Railway service and one persistent Volume.
+The template creates one public Railway service, one Postgres database, and
+one persistent Volume.
 Railway builds Quillra from the public
 [`kanbon/quillra`](https://github.com/kanbon/quillra) repository and keeps the
 control plane online. On first access, the protected browser wizard verifies
@@ -28,7 +29,8 @@ secrets.
 
 ## Dependencies for Quillra Hosting
 
-- A Railway account for the control plane and persistent Volume.
+- A Railway account for the control plane, Postgres database, and persistent
+  Volume.
 - An [E2B](https://e2b.dev/) API key for isolated project execution.
 - An [Anthropic](https://www.anthropic.com/) API key for AI editing.
 - A GitHub account that can create and install the per-instance Quillra App.
@@ -58,8 +60,9 @@ template.
 
 ## Security and Persistence
 
-The Volume is mounted at `/app/packages/api/data` and stores SQLite, uploads,
-encrypted instance settings, and credential-free project working copies. Keep
+Postgres stores users, projects, chats, usage, and encrypted instance settings.
+The Volume is mounted at `/app/packages/api/data` and stores uploads and
+credential-free project working copies. Keep
 the generated `BETTER_AUTH_SECRET`, `QUILLRA_ENCRYPTION_KEY`, and
 `QUILLRA_SETUP_TOKEN` stable across backups and redeployments.
 

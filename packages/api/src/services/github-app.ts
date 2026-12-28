@@ -124,11 +124,11 @@ export async function getGithubAppCredentials(): Promise<GithubAppCreds | null> 
   return {
     appId,
     privateKey,
-    slug: await getInstanceSetting("GITHUB_APP_SLUG") ?? null,
-    name: await getInstanceSetting("GITHUB_APP_NAME") ?? null,
-    clientId: await getInstanceSetting("GITHUB_APP_CLIENT_ID") ?? null,
-    clientSecret: await getInstanceSetting("GITHUB_APP_CLIENT_SECRET") ?? null,
-    webhookSecret: await getInstanceSetting("GITHUB_APP_WEBHOOK_SECRET") ?? null,
+    slug: (await getInstanceSetting("GITHUB_APP_SLUG")) ?? null,
+    name: (await getInstanceSetting("GITHUB_APP_NAME")) ?? null,
+    clientId: (await getInstanceSetting("GITHUB_APP_CLIENT_ID")) ?? null,
+    clientSecret: (await getInstanceSetting("GITHUB_APP_CLIENT_SECRET")) ?? null,
+    webhookSecret: (await getInstanceSetting("GITHUB_APP_WEBHOOK_SECRET")) ?? null,
   };
 }
 
@@ -452,7 +452,7 @@ export type InstallationsResult = {
  * state instead of showing a stuck error banner forever.
  */
 export async function listInstallations(): Promise<InstallationsResult> {
-  if (!await isGithubAppConfigured()) return { installations: [] };
+  if (!(await isGithubAppConfigured())) return { installations: [] };
   try {
     const installations = await ghApp<Installation[]>("/app/installations");
     return { installations };

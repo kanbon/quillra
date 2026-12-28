@@ -8,8 +8,8 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { timestampMs } from "./columns.js";
 import { user } from "./auth-schema.js";
+import { timestampMs } from "./columns.js";
 
 export const projectRoleValues = ["admin", "editor", "client"] as const;
 export type ProjectRole = (typeof projectRoleValues)[number];
@@ -37,9 +37,7 @@ export const projectGroups = pgTable("project_groups", {
   brandDisplayName: text("brand_display_name"),
   /** Optional one-line tagline shown under the brand on the portal page. */
   brandTagline: text("brand_tagline"),
-  createdAt: timestampMs("created_at")
-    .defaultNow()
-    .notNull(),
+  createdAt: timestampMs("created_at").defaultNow().notNull(),
   updatedAt: timestampMs("updated_at")
     .defaultNow()
     .$onUpdate(() => new Date())
@@ -87,9 +85,7 @@ export const projects = pgTable("projects", {
    * migration agent unrestricted project-workspace permissions.
    */
   migrationTarget: text("migration_target"),
-  createdAt: timestampMs("created_at")
-    .defaultNow()
-    .notNull(),
+  createdAt: timestampMs("created_at").defaultNow().notNull(),
   updatedAt: timestampMs("updated_at")
     .defaultNow()
     .$onUpdate(() => new Date())
@@ -111,9 +107,7 @@ export const projectSandboxes = pgTable("project_sandboxes", {
   templateId: text("template_id").notNull(),
   previewPid: integer("preview_pid"),
   previewPort: integer("preview_port"),
-  createdAt: timestampMs("created_at")
-    .defaultNow()
-    .notNull(),
+  createdAt: timestampMs("created_at").defaultNow().notNull(),
   updatedAt: timestampMs("updated_at")
     .defaultNow()
     .$onUpdate(() => new Date())
@@ -134,9 +128,7 @@ export const githubOauthStates = pgTable(
     codeVerifier: text("code_verifier").notNull(),
     returnTo: text("return_to").notNull().default("/"),
     expiresAt: timestampMs("expires_at").notNull(),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [index("github_oauth_states_user_idx").on(table.userId)],
 );
@@ -156,9 +148,7 @@ export const githubUserConnections = pgTable("github_user_connections", {
   refreshToken: text("refresh_token"),
   accessTokenExpiresAt: timestampMs("access_token_expires_at"),
   refreshTokenExpiresAt: timestampMs("refresh_token_expires_at"),
-  createdAt: timestampMs("created_at")
-    .defaultNow()
-    .notNull(),
+  createdAt: timestampMs("created_at").defaultNow().notNull(),
   updatedAt: timestampMs("updated_at")
     .defaultNow()
     .$onUpdate(() => new Date())
@@ -174,9 +164,7 @@ export const clientSessions = pgTable(
     projectId: text("project_id").notNull(),
     token: text("token").notNull().unique(),
     expiresAt: timestampMs("expires_at").notNull(),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [index("client_sessions_token_idx").on(table.token)],
 );
@@ -191,9 +179,7 @@ export const clientLoginCodes = pgTable(
     codeHash: text("code_hash").notNull(),
     expiresAt: timestampMs("expires_at").notNull(),
     attempts: integer("attempts").default(0).notNull(),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [
     uniqueIndex("client_login_codes_project_email_unique").on(table.projectId, table.email),
@@ -213,9 +199,7 @@ export const teamSessions = pgTable(
     userId: text("user_id").notNull(),
     token: text("token").notNull().unique(),
     expiresAt: timestampMs("expires_at").notNull(),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [index("team_sessions_token_idx").on(table.token)],
 );
@@ -229,9 +213,7 @@ export const teamLoginCodes = pgTable(
     codeHash: text("code_hash").notNull(),
     expiresAt: timestampMs("expires_at").notNull(),
     attempts: integer("attempts").default(0).notNull(),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [uniqueIndex("team_login_codes_email_unique").on(table.email)],
 );
@@ -248,9 +230,7 @@ export const projectMembers = pgTable(
       .references(() => user.id, { onDelete: "cascade" }),
     role: text("role").notNull().$type<ProjectRole>(),
     invitedByUserId: text("invited_by_user_id"),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [
     index("project_members_project_idx").on(table.projectId),
@@ -298,9 +278,7 @@ export const conversations = pgTable(
     createdByUserId: text("created_by_user_id"),
     title: text("title"),
     agentSessionId: text("agent_session_id"),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
     updatedAt: timestampMs("updated_at")
       .defaultNow()
       .$onUpdate(() => new Date())
@@ -336,9 +314,7 @@ export const agentRuns = pgTable(
      *  modelUsage map gave us verbatim. Read with json_each() for
      *  per-model aggregation without a second table. */
     modelUsageJson: text("model_usage_json"),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [
     index("agent_runs_project_idx").on(table.projectId),
@@ -364,9 +340,7 @@ export const usageLimits = pgTable(
     target: text("target").notNull().default(""),
     warnUsd: doublePrecision("warn_usd"),
     hardUsd: doublePrecision("hard_usd"),
-    updatedAt: timestampMs("updated_at")
-      .defaultNow()
-      .notNull(),
+    updatedAt: timestampMs("updated_at").defaultNow().notNull(),
   },
   (table) => [uniqueIndex("usage_limits_scope_target_unique").on(table.scope, table.target)],
 );
@@ -384,9 +358,7 @@ export const usageAlertsSent = pgTable(
     target: text("target").notNull().default(""),
     monthYmd: text("month_ymd").notNull(),
     kind: text("kind").notNull().$type<"warn" | "hard">(),
-    sentAt: timestampMs("sent_at")
-      .defaultNow()
-      .notNull(),
+    sentAt: timestampMs("sent_at").defaultNow().notNull(),
   },
   (table) => [
     uniqueIndex("usage_alerts_sent_scope_target_month_kind_unique").on(
@@ -408,9 +380,7 @@ export const usageReportsSent = pgTable(
   {
     userId: text("user_id").notNull(),
     monthYmd: text("month_ymd").notNull(),
-    sentAt: timestampMs("sent_at")
-      .defaultNow()
-      .notNull(),
+    sentAt: timestampMs("sent_at").defaultNow().notNull(),
   },
   (table) => [uniqueIndex("usage_reports_sent_user_month_unique").on(table.userId, table.monthYmd)],
 );
@@ -430,9 +400,7 @@ export const usageReportsSent = pgTable(
 export const rolePermissionPrompts = pgTable("role_permission_prompts", {
   role: text("role").primaryKey(),
   prompt: text("prompt").notNull(),
-  updatedAt: timestampMs("updated_at")
-    .defaultNow()
-    .notNull(),
+  updatedAt: timestampMs("updated_at").defaultNow().notNull(),
 });
 
 /**
@@ -461,9 +429,7 @@ export const messages = pgTable(
     content: text("content").notNull(),
     /** JSON-encoded array of {path, originalName} for image attachments */
     attachments: text("attachments"),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [index("messages_project_idx").on(table.projectId)],
 );
@@ -514,9 +480,7 @@ export const chatEvents = pgTable(
     content: text("content"),
     /** JSON metadata such as attachments, options, duration, or cost. */
     payload: text("payload"),
-    createdAt: timestampMs("created_at")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
   },
   (table) => [
     index("chat_events_project_idx").on(table.projectId),

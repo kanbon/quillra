@@ -19,6 +19,7 @@ ENV NODE_ENV=production
 COPY --from=builder --chown=node:node /prod/api/package.json /app/packages/api/
 COPY --from=builder --chown=node:node /prod/api/node_modules /app/packages/api/node_modules
 COPY --from=builder --chown=node:node /app/packages/api/dist /app/packages/api/dist
+COPY --from=builder --chown=node:node /app/packages/api/drizzle /app/packages/api/drizzle
 COPY --from=builder --chown=node:node /app/packages/api/public /app/packages/api/public
 COPY --chown=node:node LICENSE /app/LICENSE
 COPY docker-entrypoint.sh /usr/local/bin/quillra-entrypoint

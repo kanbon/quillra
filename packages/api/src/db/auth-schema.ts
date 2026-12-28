@@ -16,12 +16,8 @@ export const user = pgTable("user", {
   /** When truthy, the monthly usage report scheduler emails this user a
    *  summary of their site's usage on the 1st of every month. Opt-in;
    *  operators flip it on per client for weiterverrechnung. */
-  monthlyUsageReportsEnabled: boolean("monthly_usage_reports_enabled")
-    .default(false)
-    .notNull(),
-  createdAt: timestampMs("createdAt")
-    .defaultNow()
-    .notNull(),
+  monthlyUsageReportsEnabled: boolean("monthly_usage_reports_enabled").default(false).notNull(),
+  createdAt: timestampMs("createdAt").defaultNow().notNull(),
   updatedAt: timestampMs("updatedAt")
     .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
@@ -34,9 +30,7 @@ export const session = pgTable(
     id: text("id").primaryKey(),
     expiresAt: timestampMs("expiresAt").notNull(),
     token: text("token").notNull().unique(),
-    createdAt: timestampMs("createdAt")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("createdAt").defaultNow().notNull(),
     updatedAt: timestampMs("updatedAt")
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
@@ -65,9 +59,7 @@ export const account = pgTable(
     refreshTokenExpiresAt: timestampMs("refreshTokenExpiresAt"),
     scope: text("scope"),
     password: text("password"),
-    createdAt: timestampMs("createdAt")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("createdAt").defaultNow().notNull(),
     updatedAt: timestampMs("updatedAt")
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
@@ -82,9 +74,7 @@ export const verification = pgTable(
     identifier: text("identifier").notNull(),
     value: text("value").notNull(),
     expiresAt: timestampMs("expiresAt").notNull(),
-    createdAt: timestampMs("createdAt")
-      .defaultNow()
-      .notNull(),
+    createdAt: timestampMs("createdAt").defaultNow().notNull(),
     updatedAt: timestampMs("updatedAt")
       .defaultNow()
       .$onUpdate(() => /* @__PURE__ */ new Date())

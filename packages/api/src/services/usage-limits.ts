@@ -53,7 +53,10 @@ async function readLimitRow(
   return row ?? null;
 }
 
-export async function getEffectiveLimits(userId: string, roleInProject: ProjectRole): Promise<EffectiveLimits> {
+export async function getEffectiveLimits(
+  userId: string,
+  roleInProject: ProjectRole,
+): Promise<EffectiveLimits> {
   const userRow = await readLimitRow("user", userId);
   const roleRow = await readLimitRow("role", roleInProject);
   const globalRow = await readLimitRow("global", "");

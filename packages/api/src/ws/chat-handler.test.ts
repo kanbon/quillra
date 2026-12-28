@@ -11,17 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sqlAll, sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";
 
-const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
-  "BETTER_AUTH_SECRET",
-  "QUILLRA_ENCRYPTION_KEY",
-  "NODE_ENV",
-] as const;
+const CONTROLLED_ENV_KEYS = ["BETTER_AUTH_SECRET", "QUILLRA_ENCRYPTION_KEY", "NODE_ENV"] as const;
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
 
 let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
 
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
@@ -34,17 +29,16 @@ function restoreEnvironment() {
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await useFreshDatabase();
+  vi.resetModules();
   tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-chat-revocation-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
   process.env.BETTER_AUTH_SECRET = "quillra-chat-revocation-test-secret";
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.NODE_ENV = "test";
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.doUnmock("../services/agent.js");
   vi.doUnmock("../services/workspace.js");
   vi.resetModules();
@@ -117,32 +111,28 @@ function mockChatRuntime(
   }));
 }
 
-function seedAuthorizedEditor(rawSqlite: NonNullable<typeof openDatabase>) {
-  const now = Date.now();
-  rawSqlite
-    .prepare(
-      `INSERT INTO user (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-       VALUES ('editor-1', 'Editor', 'editor@example.com', 1, 'member', ?, ?)`,
-    )
-    .run(now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-       VALUES ('project-1', 'Project', 'example/project', ?, ?)`,
-    )
-    .run(now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-       VALUES ('membership-1', 'project-1', 'editor-1', 'editor', ?)`,
-    )
-    .run(now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO team_sessions (id, user_id, token, expires_at)
-       VALUES ('team-session-1', 'editor-1', 'team-token', ?)`,
-    )
-    .run(now + 60_000);
+async function seedAuthorizedEditor() {
+  const now = new Date();
+  await sqlRun(
+    `INSERT INTO "user" (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+     VALUES ('editor-1', 'Editor', 'editor@example.com', true, 'member', $1, $2)`,
+    [now, now],
+  );
+  await sqlRun(
+    `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+     VALUES ('project-1', 'Project', 'example/project', $1, $2)`,
+    [now, now],
+  );
+  await sqlRun(
+    `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+     VALUES ('membership-1', 'project-1', 'editor-1', 'editor', $1)`,
+    [now],
+  );
+  await sqlRun(
+    `INSERT INTO team_sessions (id, user_id, token, expires_at)
+     VALUES ('team-session-1', 'editor-1', 'team-token', $1)`,
+    [new Date(now.getTime() + 60_000)],
+  );
 }
 
 function createTeamContext(chatWsHandler: typeof import("./chat-handler.js")["chatWsHandler"]) {
@@ -162,33 +152,27 @@ describe("chat WebSocket authorization", () => {
   it("rejects the next message after membership is removed from an open socket", async () => {
     vi.resetModules();
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-         VALUES ('member-1', 'Member', 'member@example.com', 1, 'member', ?, ?)`,
-      )
-      .run(now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-         VALUES ('project-1', 'Project', 'example/project', ?, ?)`,
-      )
-      .run(now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES ('membership-1', 'project-1', 'member-1', 'editor', ?)`,
-      )
-      .run(now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO team_sessions (id, user_id, token, expires_at)
-         VALUES ('team-session-1', 'member-1', 'team-token', ?)`,
-      )
-      .run(now + 60_000);
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+         VALUES ('member-1', 'Member', 'member@example.com', true, 'member', $1, $2)`,
+      [now, now],
+    );
+    await sqlRun(
+      `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+         VALUES ('project-1', 'Project', 'example/project', $1, $2)`,
+      [now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ('membership-1', 'project-1', 'member-1', 'editor', $1)`,
+      [now],
+    );
+    await sqlRun(
+      `INSERT INTO team_sessions (id, user_id, token, expires_at)
+         VALUES ('team-session-1', 'member-1', 'team-token', $1)`,
+      [new Date(now.getTime() + 60_000)],
+    );
 
     const memberUser = {
       id: "member-1",
@@ -209,7 +193,7 @@ describe("chat WebSocket authorization", () => {
     expect(onMessage).toBeTypeOf("function");
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
 
-    rawSqlite.prepare("DELETE FROM project_members WHERE id = 'membership-1'").run();
+    await sqlRun("DELETE FROM project_members WHERE id = 'membership-1'");
     const send = vi.fn();
     await onMessage(
       { data: JSON.stringify({ type: "message", content: "Update the headline" }) },
@@ -226,33 +210,27 @@ describe("chat WebSocket authorization", () => {
   it("rejects the next message after the captured client session is deleted", async () => {
     vi.resetModules();
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-         VALUES ('client-1', 'Client', 'client@example.com', 1, ?, ?)`,
-      )
-      .run(now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-         VALUES ('project-1', 'Project', 'example/project', ?, ?)`,
-      )
-      .run(now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES ('membership-1', 'project-1', 'client-1', 'client', ?)`,
-      )
-      .run(now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO client_sessions (id, user_id, project_id, token, expires_at)
-         VALUES ('client-session-1', 'client-1', 'project-1', 'client-token', ?)`,
-      )
-      .run(now + 60_000);
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+         VALUES ('client-1', 'Client', 'client@example.com', true, $1, $2)`,
+      [now, now],
+    );
+    await sqlRun(
+      `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+         VALUES ('project-1', 'Project', 'example/project', $1, $2)`,
+      [now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ('membership-1', 'project-1', 'client-1', 'client', $1)`,
+      [now],
+    );
+    await sqlRun(
+      `INSERT INTO client_sessions (id, user_id, project_id, token, expires_at)
+         VALUES ('client-session-1', 'client-1', 'project-1', 'client-token', $1)`,
+      [new Date(now.getTime() + 60_000)],
+    );
 
     const cookie = "quillra_client_session=client-token";
     const context = {
@@ -272,7 +250,7 @@ describe("chat WebSocket authorization", () => {
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
 
-    rawSqlite.prepare("DELETE FROM client_sessions WHERE id = 'client-session-1'").run();
+    await sqlRun("DELETE FROM client_sessions WHERE id = 'client-session-1'");
     const send = vi.fn();
     const close = vi.fn();
     await onMessage(
@@ -290,34 +268,28 @@ describe("chat WebSocket authorization", () => {
   it("does not let a non-admin send while an admin migration is pending", async () => {
     vi.resetModules();
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-         VALUES ('editor-1', 'Editor', 'editor@example.com', 1, 'member', ?, ?)`,
-      )
-      .run(now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user" (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+         VALUES ('editor-1', 'Editor', 'editor@example.com', true, 'member', $1, $2)`,
+      [now, now],
+    );
+    await sqlRun(
+      `INSERT INTO projects
            (id, name, github_repo_full_name, migration_target, created_at, updated_at)
-         VALUES ('project-1', 'Project', 'example/project', 'astro', ?, ?)`,
-      )
-      .run(now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-         VALUES ('membership-1', 'project-1', 'editor-1', 'editor', ?)`,
-      )
-      .run(now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO team_sessions (id, user_id, token, expires_at)
-         VALUES ('team-session-1', 'editor-1', 'team-token', ?)`,
-      )
-      .run(now + 60_000);
+         VALUES ('project-1', 'Project', 'example/project', 'astro', $1, $2)`,
+      [now, now],
+    );
+    await sqlRun(
+      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+         VALUES ('membership-1', 'project-1', 'editor-1', 'editor', $1)`,
+      [now],
+    );
+    await sqlRun(
+      `INSERT INTO team_sessions (id, user_id, token, expires_at)
+         VALUES ('team-session-1', 'editor-1', 'team-token', $1)`,
+      [new Date(now.getTime() + 60_000)],
+    );
 
     const cookie = "quillra_team_session=team-token";
     const context = {
@@ -343,7 +315,7 @@ describe("chat WebSocket authorization", () => {
       type: "error",
       message: "A project admin must run the migration before editing can continue.",
     });
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM conversations").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM conversations")).toEqual({
       count: 0,
     });
   });
@@ -365,17 +337,22 @@ describe("durable chat transcript", () => {
       { workspaceMutation: "tree" },
     );
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
-    rawSqlite.exec(`
-      CREATE TABLE session_update_audit (conversation_id TEXT NOT NULL);
-      CREATE TRIGGER audit_agent_session_change
-      AFTER UPDATE OF agent_session_id ON conversations
-      WHEN OLD.agent_session_id IS NOT NEW.agent_session_id
+    await seedAuthorizedEditor();
+    await sqlRun("CREATE TABLE session_update_audit (conversation_id TEXT NOT NULL)");
+    await sqlRun(`
+      CREATE FUNCTION audit_agent_session_change() RETURNS trigger AS $$
       BEGIN
         INSERT INTO session_update_audit (conversation_id) VALUES (NEW.id);
+        RETURN NEW;
       END;
+      $$ LANGUAGE plpgsql
+    `);
+    await sqlRun(`
+      CREATE TRIGGER audit_agent_session_change
+      AFTER UPDATE OF agent_session_id ON conversations
+      FOR EACH ROW
+      WHEN (OLD.agent_session_id IS DISTINCT FROM NEW.agent_session_id)
+      EXECUTE FUNCTION audit_agent_session_change()
     `);
 
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
@@ -383,46 +360,43 @@ describe("durable chat transcript", () => {
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
 
     const frames: Record<string, unknown>[] = [];
+    // send() is synchronous, so the reads are started the moment the done
+    // frame is emitted and awaited after the turn has settled.
     let doneSnapshot:
-      | {
+      | Promise<{
           kinds: string[];
           messageRoles: string[];
-          agentSessionId: string | null;
-          usageRows: number;
-          sessionWrites: number;
-        }
+          agentSessionId: string | null | undefined;
+          usageRows: number | undefined;
+          sessionWrites: number | undefined;
+        }>
       | undefined;
     const send = vi.fn((raw: string) => {
       const frame = JSON.parse(raw) as Record<string, unknown>;
       frames.push(frame);
       if (frame.type === "done") {
-        doneSnapshot = {
-          kinds: (
-            rawSqlite
-              .prepare("SELECT kind FROM chat_events WHERE project_id = ? ORDER BY id ASC")
-              .all("project-1") as { kind: string }[]
-          ).map((row) => row.kind),
-          messageRoles: (
-            rawSqlite
-              .prepare("SELECT role FROM messages WHERE project_id = ? ORDER BY id ASC")
-              .all("project-1") as { role: string }[]
-          ).map((row) => row.role),
-          agentSessionId: (
-            rawSqlite
-              .prepare("SELECT agent_session_id FROM conversations WHERE project_id = ?")
-              .get("project-1") as { agent_session_id: string | null }
-          ).agent_session_id,
-          usageRows: (
-            rawSqlite.prepare("SELECT count(*) AS count FROM agent_runs").get() as {
-              count: number;
-            }
-          ).count,
-          sessionWrites: (
-            rawSqlite.prepare("SELECT count(*) AS count FROM session_update_audit").get() as {
-              count: number;
-            }
-          ).count,
-        };
+        doneSnapshot = Promise.all([
+          sqlAll<{ kind: string }>(
+            "SELECT kind FROM chat_events WHERE project_id = $1 ORDER BY id ASC",
+            ["project-1"],
+          ),
+          sqlAll<{ role: string }>(
+            "SELECT role FROM messages WHERE project_id = $1 ORDER BY id ASC",
+            ["project-1"],
+          ),
+          sqlGet<{ agent_session_id: string | null }>(
+            "SELECT agent_session_id FROM conversations WHERE project_id = $1",
+            ["project-1"],
+          ),
+          sqlGet<{ count: number }>("SELECT count(*)::int AS count FROM agent_runs"),
+          sqlGet<{ count: number }>("SELECT count(*)::int AS count FROM session_update_audit"),
+        ]).then(([kinds, messageRoles, conversation, usage, sessionWrites]) => ({
+          kinds: kinds.map((row) => row.kind),
+          messageRoles: messageRoles.map((row) => row.role),
+          agentSessionId: conversation?.agent_session_id,
+          usageRows: usage?.count,
+          sessionWrites: sessionWrites?.count,
+        }));
       }
     });
 
@@ -431,7 +405,7 @@ describe("durable chat transcript", () => {
       { send },
     );
 
-    expect(doneSnapshot).toEqual({
+    expect(await doneSnapshot).toEqual({
       kinds: [
         "user",
         "thinking",
@@ -457,7 +431,7 @@ describe("durable chat transcript", () => {
     expect(frames.some((frame) => frame.type === "refresh_preview")).toBe(true);
 
     const durableIds = new Set(
-      (rawSqlite.prepare("SELECT event_id FROM chat_events").all() as { event_id: string }[]).map(
+      (await sqlAll<{ event_id: string }>("SELECT event_id FROM chat_events")).map(
         (row) => row.event_id,
       ),
     );
@@ -473,12 +447,10 @@ describe("durable chat transcript", () => {
     expect(visibleStableIds.every((eventId) => durableIds.has(eventId))).toBe(true);
     expect(
       (
-        rawSqlite
-          .prepare("SELECT count(*) AS count FROM chat_events WHERE kind = 'tool_progress'")
-          .get() as {
-          count: number;
-        }
-      ).count,
+        await sqlGet<{ count: number }>(
+          "SELECT count(*)::int AS count FROM chat_events WHERE kind = 'tool_progress'",
+        )
+      )?.count,
     ).toBe(0);
   });
 
@@ -488,9 +460,7 @@ describe("durable chat transcript", () => {
       { type: "done", costUsd: 0.02 },
     ]);
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
+    await seedAuthorizedEditor();
 
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
@@ -507,18 +477,14 @@ describe("durable chat transcript", () => {
     ).resolves.toBeUndefined();
 
     expect(
-      (
-        rawSqlite.prepare("SELECT kind FROM chat_events ORDER BY id ASC").all() as {
-          kind: string;
-        }[]
-      ).map((row) => row.kind),
+      (await sqlAll<{ kind: string }>("SELECT kind FROM chat_events ORDER BY id ASC")).map(
+        (row) => row.kind,
+      ),
     ).toEqual(["user", "assistant", "checkpoint", "done"]);
     expect(
-      (
-        rawSqlite.prepare("SELECT role FROM messages ORDER BY id ASC").all() as {
-          role: string;
-        }[]
-      ).map((row) => row.role),
+      (await sqlAll<{ role: string }>("SELECT role FROM messages ORDER BY id ASC")).map(
+        (row) => row.role,
+      ),
     ).toEqual(["user", "assistant"]);
   });
 
@@ -534,9 +500,7 @@ describe("durable chat transcript", () => {
       { workspaceMutation: "none" },
     );
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
+    await seedAuthorizedEditor();
 
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
@@ -553,18 +517,14 @@ describe("durable chat transcript", () => {
     );
 
     expect(
-      (
-        rawSqlite.prepare("SELECT kind FROM chat_events ORDER BY id ASC").all() as {
-          kind: string;
-        }[]
-      ).map((row) => row.kind),
+      (await sqlAll<{ kind: string }>("SELECT kind FROM chat_events ORDER BY id ASC")).map(
+        (row) => row.kind,
+      ),
     ).toEqual(["user", "ask", "done"]);
     expect(
-      (
-        rawSqlite.prepare("SELECT role FROM messages ORDER BY id ASC").all() as {
-          role: string;
-        }[]
-      ).map((row) => row.role),
+      (await sqlAll<{ role: string }>("SELECT role FROM messages ORDER BY id ASC")).map(
+        (row) => row.role,
+      ),
     ).toEqual(["user"]);
     expect(frames.find((frame) => frame.type === "ask")?.eventId).toBeTypeOf("string");
     expect(frames.at(-1)?.type).toBe("done");
@@ -582,9 +542,7 @@ describe("durable chat transcript", () => {
       { workspaceMutation: "sync" },
     );
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
+    await seedAuthorizedEditor();
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
@@ -630,9 +588,7 @@ describe("durable chat transcript", () => {
       },
     }));
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
+    await seedAuthorizedEditor();
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
@@ -652,9 +608,7 @@ describe("durable chat transcript", () => {
       workspaceMutation: "none",
     });
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
+    await seedAuthorizedEditor();
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
@@ -671,11 +625,14 @@ describe("durable chat transcript", () => {
       costUsd: 0.01,
       checkpointEventId: null,
     });
-    const durableDone = rawSqlite
-      .prepare("SELECT payload FROM chat_events WHERE kind = 'done'")
-      .get() as { payload: string };
-    expect(JSON.parse(durableDone.payload)).toMatchObject({ status: "error", costUsd: 0.01 });
-    expect(rawSqlite.prepare("SELECT cost_usd FROM agent_runs").get()).toEqual({
+    const durableDone = await sqlGet<{ payload: string }>(
+      "SELECT payload FROM chat_events WHERE kind = 'done'",
+    );
+    expect(JSON.parse(durableDone?.payload ?? "null")).toMatchObject({
+      status: "error",
+      costUsd: 0.01,
+    });
+    expect(await sqlGet("SELECT cost_usd FROM agent_runs")).toEqual({
       cost_usd: "0.01",
     });
   });
@@ -725,17 +682,14 @@ describe("durable chat transcript", () => {
     }));
 
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO conversations
+    await seedAuthorizedEditor();
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO conversations
            (id, project_id, created_by_user_id, title, agent_session_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run("existing-conversation", "project-1", "editor-1", "Existing", "session-0", now, now);
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      ["existing-conversation", "project-1", "editor-1", "Existing", "session-0", now, now],
+    );
 
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
@@ -763,14 +717,12 @@ describe("durable chat transcript", () => {
       },
       { send: (raw) => secondFrames.push(JSON.parse(raw) as Record<string, unknown>) },
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(agentCalls).toBe(1);
     expect(
       (
-        rawSqlite.prepare("SELECT content FROM chat_events WHERE kind = 'user'").all() as {
-          content: string;
-        }[]
+        await sqlAll<{ content: string }>("SELECT content FROM chat_events WHERE kind = 'user'")
       ).map((row) => row.content),
     ).toEqual(["First change"]);
 
@@ -781,10 +733,9 @@ describe("durable chat transcript", () => {
     expect(resumedSessions).toEqual(["session-0", "session-1"]);
     expect(
       (
-        rawSqlite.prepare("SELECT kind, content FROM chat_events ORDER BY id ASC").all() as {
-          kind: string;
-          content: string | null;
-        }[]
+        await sqlAll<{ kind: string; content: string | null }>(
+          "SELECT kind, content FROM chat_events ORDER BY id ASC",
+        )
       ).map((row) => [row.kind, row.content]),
     ).toEqual([
       ["user", "First change"],
@@ -840,17 +791,14 @@ describe("durable chat transcript", () => {
       },
     }));
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO conversations
+    await seedAuthorizedEditor();
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO conversations
            (id, project_id, created_by_user_id, title, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("existing-conversation", "project-1", "editor-1", "Existing", now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["existing-conversation", "project-1", "editor-1", "Existing", now, now],
+    );
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
@@ -880,8 +828,8 @@ describe("durable chat transcript", () => {
         close,
       },
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    rawSqlite.prepare("DELETE FROM team_sessions WHERE token = 'team-token'").run();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await sqlRun("DELETE FROM team_sessions WHERE token = 'team-token'");
     releaseFirst();
     await Promise.all([firstTurn, secondTurn]);
 
@@ -892,9 +840,7 @@ describe("durable chat transcript", () => {
     expect(close).toHaveBeenCalledWith(4401, "Session expired");
     expect(
       (
-        rawSqlite.prepare("SELECT content FROM chat_events WHERE kind = 'user'").all() as {
-          content: string;
-        }[]
+        await sqlAll<{ content: string }>("SELECT content FROM chat_events WHERE kind = 'user'")
       ).map((row) => row.content),
     ).toEqual(["First change"]);
   });
@@ -952,17 +898,13 @@ describe("durable chat transcript", () => {
       },
     }));
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO conversations
+    await seedAuthorizedEditor();
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO conversations
            (id, project_id, created_by_user_id, title, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, $6), ($7, $8, $9, $10, $11, $12)`,
+      [
         "conversation-1",
         "project-1",
         "editor-1",
@@ -975,13 +917,13 @@ describe("durable chat transcript", () => {
         "Second",
         now,
         now,
-      );
-    rawSqlite
-      .prepare(
-        `INSERT INTO usage_limits (scope, target, hard_usd, updated_at)
-         VALUES ('global', '', 1, ?)`,
-      )
-      .run(now);
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO usage_limits (scope, target, hard_usd, updated_at)
+         VALUES ('global', '', 1, $1)`,
+      [now],
+    );
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
@@ -1007,7 +949,7 @@ describe("durable chat transcript", () => {
       },
       { send: (raw) => secondFrames.push(JSON.parse(raw) as Record<string, unknown>) },
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(agentCalls).toBe(1);
     releaseFirst();
@@ -1015,18 +957,14 @@ describe("durable chat transcript", () => {
 
     expect(agentCalls).toBe(1);
     expect(secondFrames.at(-1)).toMatchObject({ type: "done", status: "blocked", costUsd: 0 });
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM agent_runs").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM agent_runs")).toEqual({
       count: 1,
     });
     expect(
       (
-        rawSqlite
-          .prepare(
-            `SELECT kind FROM chat_events
+        await sqlAll<{ kind: string }>(`SELECT kind FROM chat_events
              WHERE conversation_id = 'conversation-2'
-             ORDER BY id ASC`,
-          )
-          .all() as { kind: string }[]
+             ORDER BY id ASC`)
       ).map((row) => row.kind),
     ).toEqual(["user", "error", "done"]);
   });
@@ -1075,15 +1013,12 @@ describe("durable chat transcript", () => {
       },
     }));
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
-    rawSqlite
-      .prepare(
-        `INSERT INTO usage_limits (scope, target, hard_usd, updated_at)
-         VALUES ('global', '', 1, ?)`,
-      )
-      .run(Date.now());
+    await seedAuthorizedEditor();
+    await sqlRun(
+      `INSERT INTO usage_limits (scope, target, hard_usd, updated_at)
+         VALUES ('global', '', 1, $1)`,
+      [new Date()],
+    );
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
     if (!onMessage) throw new Error("Expected an authorized WebSocket handler");
@@ -1097,11 +1032,9 @@ describe("durable chat transcript", () => {
     expect(agentCalls).toBe(1);
     expect(frames.at(-1)).toMatchObject({ type: "done", status: "error", costUsd: 2 });
     expect(
-      (
-        rawSqlite.prepare("SELECT kind FROM chat_events ORDER BY id ASC").all() as {
-          kind: string;
-        }[]
-      ).map((row) => row.kind),
+      (await sqlAll<{ kind: string }>("SELECT kind FROM chat_events ORDER BY id ASC")).map(
+        (row) => row.kind,
+      ),
     ).toEqual(["user", "tool_call", "assistant", "error", "done"]);
   });
 
@@ -1129,9 +1062,7 @@ describe("durable chat transcript", () => {
     }));
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
+    await seedAuthorizedEditor();
 
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
@@ -1144,11 +1075,9 @@ describe("durable chat transcript", () => {
     );
 
     expect(
-      (
-        rawSqlite.prepare("SELECT kind FROM chat_events ORDER BY id ASC").all() as {
-          kind: string;
-        }[]
-      ).map((row) => row.kind),
+      (await sqlAll<{ kind: string }>("SELECT kind FROM chat_events ORDER BY id ASC")).map(
+        (row) => row.kind,
+      ),
     ).toEqual(["user", "assistant", "error", "done"]);
     const errorIndex = frames.findIndex((frame) => frame.type === "error");
     const doneIndex = frames.findIndex((frame) => frame.type === "done");
@@ -1170,20 +1099,22 @@ describe("durable chat transcript", () => {
     );
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const { chatWsHandler } = await import("./chat-handler.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    seedAuthorizedEditor(rawSqlite);
-    rawSqlite.prepare("UPDATE project_members SET role = 'admin' WHERE id = 'membership-1'").run();
-    rawSqlite
-      .prepare("UPDATE projects SET migration_target = 'astro' WHERE id = 'project-1'")
-      .run();
-    rawSqlite.exec(`
+    await seedAuthorizedEditor();
+    await sqlRun("UPDATE project_members SET role = 'admin' WHERE id = 'membership-1'");
+    await sqlRun("UPDATE projects SET migration_target = 'astro' WHERE id = 'project-1'");
+    await sqlRun(`
+      CREATE FUNCTION reject_migration_completion() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION 'migration update rejected';
+      END;
+      $$ LANGUAGE plpgsql
+    `);
+    await sqlRun(`
       CREATE TRIGGER reject_migration_completion
       BEFORE UPDATE OF migration_target ON projects
-      WHEN OLD.migration_target = 'astro' AND NEW.migration_target IS NULL
-      BEGIN
-        SELECT RAISE(ABORT, 'migration update rejected');
-      END;
+      FOR EACH ROW
+      WHEN (OLD.migration_target = 'astro' AND NEW.migration_target IS NULL)
+      EXECUTE FUNCTION reject_migration_completion()
     `);
     const handlers = await chatWsHandler(createTeamContext(chatWsHandler));
     const onMessage = "onMessage" in handlers ? handlers.onMessage : undefined;
@@ -1199,10 +1130,10 @@ describe("durable chat transcript", () => {
     expect(frames.at(-1)).toMatchObject({ type: "done", status: "error" });
     expect(
       (
-        rawSqlite.prepare("SELECT migration_target FROM projects WHERE id = 'project-1'").get() as {
-          migration_target: string | null;
-        }
-      ).migration_target,
+        await sqlGet<{ migration_target: string | null }>(
+          "SELECT migration_target FROM projects WHERE id = 'project-1'",
+        )
+      )?.migration_target,
     ).toBe("astro");
     consoleError.mockRestore();
   });

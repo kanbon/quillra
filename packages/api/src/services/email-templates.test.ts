@@ -1,13 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const CONTROLLED_ENV_KEYS = ["DATABASE_URL", "QUILLRA_ENCRYPTION_KEY"] as const;
+const CONTROLLED_ENV_KEYS = ["QUILLRA_ENCRYPTION_KEY"] as const;
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
 
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
 let renderInviteEmail: typeof import("./email-templates.js")["renderInviteEmail"];
 let renderLoginCodeEmail: typeof import("./email-templates.js")["renderLoginCodeEmail"];
 let accessibleTextColor: typeof import("./email-template.js")["accessibleTextColor"];
@@ -20,18 +15,13 @@ const brand = {
 };
 
 beforeAll(async () => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-email-template-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
 
   ({ renderInviteEmail, renderLoginCodeEmail } = await import("./email-templates.js"));
   ({ accessibleTextColor } = await import("./email-template.js"));
-  ({ rawSqlite: openDatabase } = await import("../db/index.js"));
 });
 
 afterAll(() => {
-  openDatabase?.close();
-  openDatabase = null;
   for (const key of CONTROLLED_ENV_KEYS) {
     const value = originalEnv.get(key);
     if (value === undefined) {
@@ -40,7 +30,6 @@ afterAll(() => {
       process.env[key] = value;
     }
   }
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 describe("branded invitation email", () => {

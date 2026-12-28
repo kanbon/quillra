@@ -1,12 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../lib/auth.js";
+import { sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "QUILLRA_ENCRYPTION_KEY",
   "EMAIL_PROVIDER",
   "RESEND_API_KEY",
@@ -19,9 +16,6 @@ const CONTROLLED_ENV_KEYS = [
 
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
 
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
-
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
     const value = originalEnv.get(key);
@@ -33,9 +27,8 @@ function restoreEnvironment() {
   }
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-admin-invites-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.EMAIL_PROVIDER = "none";
   process.env.GITHUB_APP_ID = "42";
@@ -46,28 +39,22 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.unstubAllGlobals();
   vi.resetModules();
   restoreEnvironment();
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 describe("instance invites", () => {
   it("does not let a project-scoped client session inherit the owner's global role", async () => {
     vi.resetModules();
     const { adminRouter } = await import("./admin.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user
-           (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, 'owner', ?, ?)`,
-      )
-      .run("owner-1", "Owner", "owner@example.com", now, now);
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user"
+           (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, 'owner', $4, $5)`,
+      ["owner-1", "Owner", "owner@example.com", now, now],
+    );
 
     const owner = {
       id: "owner-1",
@@ -95,23 +82,25 @@ describe("instance invites", () => {
   it("normalizes and refreshes a mixed-case invite without duplicating it", async () => {
     vi.resetModules();
     const { adminRouter } = await import("./admin.js");
-    const { rawSqlite } = await import("../db/index.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user
-           (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, 'owner', ?, ?)`,
-      )
-      .run("owner-1", "Owner", "owner@example.com", now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO instance_invites
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user"
+           (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, 'owner', $4, $5)`,
+      ["owner-1", "Owner", "owner@example.com", now, now],
+    );
+    await sqlRun(
+      `INSERT INTO instance_invites
            (id, email, token_hash, invited_by_user_id, expires_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run("legacy-invite", "New.Member@Example.COM", "old-hash", "owner-1", now - 1);
+         VALUES ($1, $2, $3, $4, $5)`,
+      [
+        "legacy-invite",
+        "New.Member@Example.COM",
+        "old-hash",
+        "owner-1",
+        new Date(now.getTime() - 1),
+      ],
+    );
 
     const owner = {
       id: "owner-1",
@@ -141,38 +130,35 @@ describe("instance invites", () => {
     }
 
     expect(
-      rawSqlite
-        .prepare(
-          `SELECT id, email, count(*) OVER () AS count, expires_at AS expiresAt
-           FROM instance_invites WHERE lower(email) = ?`,
-        )
-        .get("new.member@example.com"),
+      await sqlGet(
+        `SELECT id, email, count(*) OVER ()::int AS count, expires_at AS "expiresAt"
+           FROM instance_invites WHERE lower(email) = $1`,
+        ["new.member@example.com"],
+      ),
     ).toMatchObject({
       id: "legacy-invite",
       email: "new.member@example.com",
       count: 1,
-      expiresAt: expect.any(Number),
+      expiresAt: expect.any(Date),
     });
-    const invite = rawSqlite
-      .prepare("SELECT expires_at AS expiresAt FROM instance_invites WHERE id = ?")
-      .get("legacy-invite") as { expiresAt: number };
-    expect(invite.expiresAt).toBeGreaterThan(now);
+    const invite = (await sqlGet(
+      `SELECT expires_at AS "expiresAt" FROM instance_invites WHERE id = $1`,
+      ["legacy-invite"],
+    )) as { expiresAt: Date };
+    expect(invite.expiresAt.getTime()).toBeGreaterThan(now.getTime());
   });
 
   it("delivers instance invitations with the configured instance brand", async () => {
     vi.resetModules();
     const { adminRouter } = await import("./admin.js");
-    const { rawSqlite } = await import("../db/index.js");
     const { setInstanceSetting } = await import("../services/instance-settings.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user
-           (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, 'owner', ?, ?)`,
-      )
-      .run("owner-1", "Avery Owner", "owner@example.com", now, now);
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user"
+           (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, 'owner', $4, $5)`,
+      ["owner-1", "Avery Owner", "owner@example.com", now, now],
+    );
     await setInstanceSetting("EMAIL_PROVIDER", "resend");
     await setInstanceSetting("RESEND_API_KEY", "re_instance_invite_test");
     await setInstanceSetting("INSTANCE_NAME", "Atelier North");
@@ -229,7 +215,6 @@ describe("instance invites", () => {
   it("revokes preview capabilities for every project when an instance member is removed", async () => {
     vi.resetModules();
     const { adminRouter } = await import("./admin.js");
-    const { rawSqlite } = await import("../db/index.js");
     const { issuePreviewCapability, resolvePreviewCapability } = await import(
       "../services/preview-capability.js"
     );
@@ -237,39 +222,34 @@ describe("instance invites", () => {
       "../services/project-workspace-lifecycle.js"
     );
     const { encryptSecret } = await import("../services/crypto.js");
-    openDatabase = rawSqlite;
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user
-           (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user"
+           (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
          VALUES
-           ('owner-1', 'Owner', 'owner@example.com', 1, 'owner', ?, ?),
-           ('member-1', 'Member', 'member@example.com', 1, 'member', ?, ?)`,
-      )
-      .run(now, now, now, now);
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+           ('owner-1', 'Owner', 'owner@example.com', true, 'owner', $1, $2),
+           ('member-1', 'Member', 'member@example.com', true, 'member', $3, $4)`,
+      [now, now, now, now],
+    );
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("member-1", "101", "member", encryptSecret("member-user-token"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["member-1", "101", "member", encryptSecret("member-user-token"), now, now],
+    );
     for (const projectId of ["project-1", "project-2", "project-3"]) {
-      rawSqlite
-        .prepare(
-          `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?)`,
-        )
-        .run(projectId, projectId, `example/${projectId}`, now, now);
+      await sqlRun(
+        `INSERT INTO projects (id, name, github_repo_full_name, created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5)`,
+        [projectId, projectId, `example/${projectId}`, now, now],
+      );
     }
     for (const projectId of ["project-1", "project-2"]) {
-      rawSqlite
-        .prepare(
-          `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-           VALUES (?, ?, 'member-1', 'editor', ?)`,
-        )
-        .run(`membership-${projectId}`, projectId, now);
+      await sqlRun(
+        `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+           VALUES ($1, $2, 'member-1', 'editor', $3)`,
+        [`membership-${projectId}`, projectId, now],
+      );
     }
 
     const affectedOne = issuePreviewCapability("project-1", 4173);
@@ -312,12 +292,12 @@ describe("instance invites", () => {
       projectId: "project-3",
     });
     expect(
-      rawSqlite.prepare("SELECT count(*) AS count FROM user WHERE id = ?").get("member-1"),
+      await sqlGet(`SELECT count(*)::int AS count FROM "user" WHERE id = $1`, ["member-1"]),
     ).toEqual({ count: 0 });
     expect(
-      rawSqlite
-        .prepare("SELECT count(*) AS count FROM project_members WHERE user_id = ?")
-        .get("member-1"),
+      await sqlGet("SELECT count(*)::int AS count FROM project_members WHERE user_id = $1", [
+        "member-1",
+      ]),
     ).toEqual({ count: 0 });
     releaseWriter();
   });

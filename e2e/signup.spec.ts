@@ -344,6 +344,8 @@ test("a fresh production install supports owner, collaborator, and client signup
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("radio", { name: /Disabled/ }).check();
   await page.getByRole("button", { name: "Continue" }).click();
+  // The next step renders once the save has been committed.
+  await expect(page.getByRole("heading", { name: "Who's running this instance?" })).toBeVisible();
   const disabledEmail = await page.request.get("/api/setup/status");
   expect(await disabledEmail.json()).toMatchObject({
     values: {

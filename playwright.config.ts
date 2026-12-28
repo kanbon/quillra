@@ -28,6 +28,8 @@ export default defineConfig({
     command: "node e2e/start-production.mjs",
     url: `${baseURL}/api/setup/status`,
     reuseExistingServer: false,
+    // Give the launcher time to drop its throwaway Postgres database.
+    gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
     timeout: 180_000,
     stdout: "pipe",
     stderr: "pipe",

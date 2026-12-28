@@ -598,41 +598,35 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
         // compatibility message without its durable event (or vice versa).
         await db.transaction(async (transaction) => {
           if (conversationCreated) {
-            await transaction
-              .insert(conversations)
-              .values({
-                id: activeConversationId,
-                projectId,
-                createdByUserId: wsUser.id,
-                title: acceptedContent.slice(0, 100),
-                createdAt: acceptedAt,
-                updatedAt: acceptedAt,
-              });
+            await transaction.insert(conversations).values({
+              id: activeConversationId,
+              projectId,
+              createdByUserId: wsUser.id,
+              title: acceptedContent.slice(0, 100),
+              createdAt: acceptedAt,
+              updatedAt: acceptedAt,
+            });
           }
-          await transaction
-            .insert(messages)
-            .values({
-              projectId,
-              conversationId: activeConversationId,
-              userId: wsUser.id,
-              role: "user",
-              content: acceptedContent,
-              attachments: serializedAttachments,
-              createdAt: acceptedAt,
-            });
-          await transaction
-            .insert(chatEvents)
-            .values({
-              eventId: userEventId,
-              projectId,
-              conversationId: activeConversationId,
-              turnId,
-              turnSequence: 0,
-              kind: "user",
-              content: acceptedContent,
-              payload: serializedAttachments ? JSON.stringify({ attachments }) : null,
-              createdAt: acceptedAt,
-            });
+          await transaction.insert(messages).values({
+            projectId,
+            conversationId: activeConversationId,
+            userId: wsUser.id,
+            role: "user",
+            content: acceptedContent,
+            attachments: serializedAttachments,
+            createdAt: acceptedAt,
+          });
+          await transaction.insert(chatEvents).values({
+            eventId: userEventId,
+            projectId,
+            conversationId: activeConversationId,
+            turnId,
+            turnSequence: 0,
+            kind: "user",
+            content: acceptedContent,
+            payload: serializedAttachments ? JSON.stringify({ attachments }) : null,
+            createdAt: acceptedAt,
+          });
           await transaction
             .update(conversations)
             .set({ updatedAt: acceptedAt })

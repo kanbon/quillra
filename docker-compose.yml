@@ -1,17 +1,46 @@
 # Copy packages/api/.env.example → packages/api/.env and set secrets before `docker compose up`.
-# The API creates the SQLite schema automatically on first boot.
+# The API applies its Postgres schema migrations automatically on boot.
 # Caddy or another host reverse proxy should forward to http://localhost:3000.
+#
+# Set POSTGRES_PASSWORD in a root-level .env file (next to this file) for any
+# installation that is not a local trial. `docker compose up -d db` alone gives
+# local development and the test suite a database on 127.0.0.1:5432.
 
 services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: quillra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quillra}
+      POSTGRES_DB: quillra
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username quillra --dbname quillra"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
   cms:
     build: .
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3000:3000"
     env_file:
       - packages/api/.env
+    environment:
+      # Inside the Compose network the database is reachable as "db". This
+      # overrides the localhost URL that packages/api/.env uses for development.
+      DATABASE_URL: postgres://quillra:${POSTGRES_PASSWORD:-quillra}@db:5432/quillra
     volumes:
       - cms-data:/app/packages/api/data
     restart: unless-stopped
 
 volumes:
+  db-data:
   cms-data:

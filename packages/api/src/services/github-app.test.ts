@@ -204,7 +204,9 @@ describe("repository-scoped GitHub installation tokens", () => {
     );
 
     await getInstallationToken("1008", "2009", "read");
-    expect(() => clearGithubAppCredentials()).toThrow(/before installation tokens are revoked/);
+    await expect(clearGithubAppCredentials()).rejects.toThrow(
+      /before installation tokens are revoked/,
+    );
     expect(settingStore.get("GITHUB_APP_ID")).toBe("42");
   });
 
@@ -264,7 +266,8 @@ describe("repository-scoped GitHub installation tokens", () => {
 
     const first = getInstallationToken("1011", "2012", "write");
     const second = getInstallationToken("1011", "2012", "write");
-    expect(postCount).toBe(1);
+    // Credentials load asynchronously, so the single POST goes out a few ticks later.
+    await vi.waitFor(() => expect(postCount).toBe(1));
     finishMint(
       Response.json({
         token: "singleflight-token",
@@ -276,6 +279,7 @@ describe("repository-scoped GitHub installation tokens", () => {
       "singleflight-token",
       "singleflight-token",
     ]);
+    expect(postCount).toBe(1);
     await resetGithubAppInstallationTokens(clearGithubAppCredentials);
     expect(revoked).toEqual(["Bearer singleflight-token"]);
   });

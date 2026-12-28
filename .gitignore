@@ -11,9 +11,5 @@ packages/api/public
 playwright-report
 test-results
 .playwright-mcp
-*.sqlite
-*.sqlite-journal
-*.sqlite-wal
-*.sqlite-shm
 /data
 /backups/

@@ -1,10 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { sqlRun } from "../test-support/database.js";
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "QUILLRA_ENCRYPTION_KEY",
   "INSTANCE_NAME",
   "INSTANCE_LOGO_URL",
@@ -13,15 +10,11 @@ const CONTROLLED_ENV_KEYS = [
 ] as const;
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
 
-let tempDirectory: string;
-let rawSqlite: typeof import("../db/index.js")["rawSqlite"];
 let getProjectBrandContext: typeof import("./branding.js")["getProjectBrandContext"];
 let normalizeBrandAccent: typeof import("./branding.js")["normalizeBrandAccent"];
 let projectBrandForEmail: typeof import("./branding.js")["projectBrandForEmail"];
 
 beforeAll(async () => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-branding-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.INSTANCE_NAME = "Operator Brand";
   process.env.INSTANCE_LOGO_URL = "https://operator.example.test/logo.svg";
@@ -31,16 +24,14 @@ beforeAll(async () => {
   ({ getProjectBrandContext, normalizeBrandAccent, projectBrandForEmail } = await import(
     "./branding.js"
   ));
-  ({ rawSqlite } = await import("../db/index.js"));
 });
 
-afterEach(() => {
-  rawSqlite.prepare("DELETE FROM projects").run();
-  rawSqlite.prepare("DELETE FROM project_groups").run();
+afterEach(async () => {
+  await sqlRun("DELETE FROM projects");
+  await sqlRun("DELETE FROM project_groups");
 });
 
 afterAll(() => {
-  rawSqlite.close();
   for (const key of CONTROLLED_ENV_KEYS) {
     const value = originalEnv.get(key);
     if (value === undefined) {
@@ -49,7 +40,6 @@ afterAll(() => {
       process.env[key] = value;
     }
   }
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 describe("brand helpers", () => {
@@ -80,13 +70,11 @@ describe("brand helpers", () => {
   });
 
   it("resolves project identity over the inherited group brand field by field", async () => {
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_groups
-          (id, name, slug, brand_logo_url, brand_accent_color, brand_display_name, brand_tagline)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+    await sqlRun(
+      `INSERT INTO project_groups
+        (id, name, slug, brand_logo_url, brand_accent_color, brand_display_name, brand_tagline)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
         "group-1",
         "Internal group",
         "northstar",
@@ -94,21 +82,14 @@ describe("brand helpers", () => {
         "#aabbcc",
         "Northstar Group",
         "Words that move people.",
-      );
-    rawSqlite
-      .prepare(
-        `INSERT INTO projects
-          (id, name, github_repo_full_name, brand_display_name, brand_accent_color, group_id)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        "project-1",
-        "Internal project",
-        "acme/project",
-        "Northstar Campaign",
-        "#102030",
-        "group-1",
-      );
+      ],
+    );
+    await sqlRun(
+      `INSERT INTO projects
+        (id, name, github_repo_full_name, brand_display_name, brand_accent_color, group_id)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["project-1", "Internal project", "acme/project", "Northstar Campaign", "#102030", "group-1"],
+    );
 
     const context = await getProjectBrandContext("project-1", "editor.example.test");
 

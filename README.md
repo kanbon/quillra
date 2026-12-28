@@ -120,7 +120,8 @@ server: E2B supplies one isolated execution sandbox per project.
 |----------|---------|
 | `BETTER_AUTH_URL` | Public URL of the app (redirects and cookies) |
 | `BETTER_AUTH_SECRET` | Session signing secret (`openssl rand -base64 32`) |
-| `QUILLRA_ENCRYPTION_KEY` | Encrypts credentials stored in SQLite (`openssl rand -hex 32`) |
+| `DATABASE_URL` | Postgres connection string; Docker Compose provides one for its bundled database |
+| `QUILLRA_ENCRYPTION_KEY` | Encrypts credentials stored in the database (`openssl rand -hex 32`) |
 | `QUILLRA_SETUP_TOKEN` | Optional operator-chosen token that protects first-run setup and no-email recovery |
 | `TRUSTED_ORIGINS` | Browser origins allowed to call the API with cookies |
 | `PREVIEW_DOMAIN` | Dedicated wildcard parent domain for router-correct live previews |
@@ -155,9 +156,12 @@ migration documented in
 Copy `packages/api/.env.example` to `packages/api/.env`, set the public URL,
 origins, and production secrets, then start the container. Keep
 `QUILLRA_ENCRYPTION_KEY` stable: it protects API keys and other credentials in
-SQLite, so it belongs in the same backup plan as the data volume. The SQLite
-schema bootstraps itself on first run; the browser wizard collects the remaining
-values. Setup first asks for `QUILLRA_SETUP_TOKEN`. If you leave it empty,
+the database, so it belongs in the same backup plan as the database and the
+data volume. Quillra stores its data in Postgres. Docker Compose starts a
+Postgres 17 container next to the app; set `POSTGRES_PASSWORD` in a root-level
+`.env` file, or point `DATABASE_URL` at a Postgres server you already run. The
+schema is created and upgraded automatically on boot; the browser wizard
+collects the remaining values. Setup first asks for `QUILLRA_SETUP_TOKEN`. If you leave it empty,
 Quillra derives an installation-specific token and prints it only to the server
 logs (`docker compose logs cms`). With email delivery disabled, that same proof
 is required before a one-time owner or recovery code can be shown in the browser.
@@ -260,10 +264,12 @@ curl -fsS https://cms.yourdomain.com/api/setup/status
 
 ### Safe upgrades and rollback
 
-Back up the entire named data volume while the app is stopped. This captures
-SQLite's database, WAL files, and project workspaces together. The commands
-below restart the old container before downloading and building the upgrade, so
-a failed build does not extend the backup downtime.
+Back up the Postgres database and the entire named data volume while the app is
+stopped, so the database dump and the project workspaces describe the same
+moment. The commands below restart the old container before downloading and
+building the upgrade, so a failed build does not extend the backup downtime.
+They assume the bundled `db` service; with an external Postgres server, replace
+the `pg_dump` and `pg_restore` lines with your own backup procedure.
 
 ```bash
 set -euo pipefail
@@ -277,6 +283,8 @@ test -n "$volume_name"
 docker pull alpine:3.22
 
 docker compose stop cms
+docker compose exec -T db pg_dump --username quillra --format custom quillra \
+  > "backups/$backup_name.dump"
 docker run --rm \
   --mount "type=volume,src=$volume_name,dst=/data,readonly" \
   --mount "type=bind,src=$PWD/backups,dst=/backup" \
@@ -284,7 +292,8 @@ docker run --rm \
 docker compose start cms
 printf '%s\n' "$previous_commit" > "backups/$backup_name.commit"
 install -m 600 packages/api/.env "backups/$backup_name.env"
-sha256sum "backups/$backup_name" "backups/$backup_name.env" > "backups/$backup_name.sha256"
+sha256sum "backups/$backup_name" "backups/$backup_name.dump" "backups/$backup_name.env" \
+  > "backups/$backup_name.sha256"
 
 git pull --ff-only
 docker compose build cms
@@ -294,10 +303,11 @@ docker compose logs --tail=100 cms
 curl -fsS http://127.0.0.1:3000/api/setup/status
 ```
 
-Keep the archive, checksum, environment backup, and commit marker until the
-upgraded instance has been verified. To roll back, stop Quillra, restore the
-complete archive and environment, and build the recorded source revision. The
-restore command below intentionally replaces everything in the data volume.
+Keep the archive, database dump, checksum, environment backup, and commit marker
+until the upgraded instance has been verified. To roll back, stop Quillra,
+restore the database dump, the complete archive and the environment, and build
+the recorded source revision. The restore commands below intentionally replace
+everything in the database and in the data volume.
 
 ```bash
 set -euo pipefail
@@ -309,6 +319,9 @@ volume_name="$(docker inspect "$container_id" --format '{{range .Mounts}}{{if eq
 test -n "$volume_name"
 
 docker compose down
+docker compose up -d --wait db
+docker compose exec -T db pg_restore --username quillra --dbname quillra \
+  --clean --if-exists --no-owner < "backups/$backup_name.dump"
 docker run --rm \
   -e BACKUP_NAME="$backup_name" \
   --mount "type=volume,src=$volume_name,dst=/data" \
@@ -342,6 +355,7 @@ We're rolling out a managed SaaS, same product, we run the box. **Join the waitl
 corepack enable
 pnpm install
 cp packages/api/.env.example packages/api/.env   # fill secrets
+docker compose up -d db                          # Postgres on 127.0.0.1:5432
 pnpm dev    # API :3000 + Vite :5173 (Turbo)
 ```
 
@@ -353,18 +367,18 @@ pnpm --filter @quillra/api start
 ```
 
 Docker: see `Dockerfile` and `docker-compose.yml`; the Compose service publishes
-port 3000 on host loopback for the included Caddy pattern and persists
-`packages/api/data` for SQLite, uploads, and credential-free project working
-copies. Repository-defined processes do not run in this container.
+port 3000 on host loopback for the included Caddy pattern, runs Postgres in a
+`db` service with its own volume, and persists `packages/api/data` for uploads,
+agent session transcripts, and credential-free project working copies. Repository-defined processes do not run in this container.
 
 Automated checks:
 
 ```bash
-pnpm test       # Vitest unit and API integration tests
+pnpm test       # Vitest unit and API integration tests (needs the Postgres from `docker compose up -d db`)
 pnpm test:e2e   # production build + owner, collaborator, and client signup in Playwright
 ```
 
-**Stack:** Hono, Better Auth, Drizzle + SQLite, Claude Agent SDK, E2B, sharp
+**Stack:** Hono, Better Auth, Drizzle + Postgres, Claude Agent SDK, E2B, sharp
 (API); React, Vite, React Router, TanStack Query, Tailwind (web). pnpm
 workspaces and Turborepo.
 

@@ -4,6 +4,7 @@ import { RAILWAY_DATA_MOUNT_PATH, configureRailwayRuntime } from "./boot-railway
 const railwayBase = {
   RAILWAY_DEPLOYMENT_ID: "deployment-1",
   RAILWAY_VOLUME_MOUNT_PATH: RAILWAY_DATA_MOUNT_PATH,
+  DATABASE_URL: "postgres://quillra:secret@postgres.railway.internal:5432/railway",
 };
 
 describe("configureRailwayRuntime", () => {
@@ -87,17 +88,52 @@ describe("configureRailwayRuntime", () => {
     ).toThrow(`change its mount path to ${RAILWAY_DATA_MOUNT_PATH}`);
   });
 
-  it("requires the database and workspaces to live on the Railway Volume", () => {
+  it("requires DATABASE_URL to reference a Postgres service", () => {
     expect(() =>
       configureRailwayRuntime(
         {
           ...railwayBase,
           RAILWAY_PUBLIC_DOMAIN: "quillra.up.railway.app",
-          DATABASE_URL: "file:/tmp/cms.sqlite",
+          DATABASE_URL: undefined,
         },
         "/app/packages/api",
       ),
-    ).toThrow("DATABASE_URL resolves outside");
+    ).toThrow("DATABASE_URL must reference a Postgres service");
+
+    expect(() =>
+      configureRailwayRuntime(
+        {
+          ...railwayBase,
+          RAILWAY_PUBLIC_DOMAIN: "quillra.up.railway.app",
+          DATABASE_URL: "   ",
+        },
+        "/app/packages/api",
+      ),
+    ).toThrow("DATABASE_URL must reference a Postgres service");
+
+    expect(() =>
+      configureRailwayRuntime(
+        {
+          ...railwayBase,
+          RAILWAY_PUBLIC_DOMAIN: "quillra.up.railway.app",
+          DATABASE_URL: "file:/app/packages/api/data/cms.sqlite",
+        },
+        "/app/packages/api",
+      ),
+    ).toThrow("DATABASE_URL must reference a Postgres service");
+  });
+
+  it("requires the data directory and workspaces to live on the Railway Volume", () => {
+    expect(() =>
+      configureRailwayRuntime(
+        {
+          ...railwayBase,
+          RAILWAY_PUBLIC_DOMAIN: "quillra.up.railway.app",
+          QUILLRA_DATA_DIR: "/tmp/quillra-data",
+        },
+        "/app/packages/api",
+      ),
+    ).toThrow("QUILLRA_DATA_DIR resolves outside");
 
     expect(() =>
       configureRailwayRuntime(
@@ -109,6 +145,21 @@ describe("configureRailwayRuntime", () => {
         "/app/packages/api",
       ),
     ).toThrow("WORKSPACE_DIR resolves outside");
+  });
+
+  it("accepts a postgresql:// URL and explicit paths inside the Volume", () => {
+    expect(() =>
+      configureRailwayRuntime(
+        {
+          ...railwayBase,
+          RAILWAY_PUBLIC_DOMAIN: "quillra.up.railway.app",
+          DATABASE_URL: "postgresql://quillra:secret@postgres.railway.internal:5432/railway",
+          QUILLRA_DATA_DIR: `${RAILWAY_DATA_MOUNT_PATH}/control`,
+          WORKSPACE_DIR: `${RAILWAY_DATA_MOUNT_PATH}/workspaces`,
+        },
+        "/app/packages/api",
+      ),
+    ).not.toThrow();
   });
 
   it("accepts the container defaults when the expected Volume is attached", () => {

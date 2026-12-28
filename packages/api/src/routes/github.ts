@@ -82,7 +82,7 @@ async function oauthCallbackConfiguration(c: Context<{ Variables: Variables }>) 
   const callbackUrl = `${originFromRequest(c)}/api/github/connect/callback`;
   const configuredCallback =
     process.env.GITHUB_APP_OAUTH_CALLBACK_URL?.trim() ||
-    await getInstanceSetting("GITHUB_APP_OAUTH_CALLBACK_URL");
+    (await getInstanceSetting("GITHUB_APP_OAUTH_CALLBACK_URL"));
   return {
     callbackUrl,
     configured: configuredCallback === callbackUrl,

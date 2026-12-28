@@ -26,7 +26,7 @@ vi.mock("./agent-permissions.js", () => ({
 }));
 
 vi.mock("./instance-settings.js", () => ({
-  getInstanceSetting: vi.fn((key: string) =>
+  getInstanceSetting: vi.fn(async (key: string) =>
     key === "ANTHROPIC_API_KEY" ? "test-anthropic-key" : null,
   ),
 }));
@@ -114,7 +114,7 @@ describe("runProjectAgent Claude SDK options", () => {
     const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "quillra-agent-data-"));
     tempDirectories.push(dataDirectory);
     const workspace = path.join(dataDirectory, "workspaces", "project-private-id", "repo");
-    vi.stubEnv("DATABASE_URL", `file:${path.join(dataDirectory, "cms.sqlite")}`);
+    vi.stubEnv("QUILLRA_DATA_DIR", dataDirectory);
     vi.stubEnv("E2B_API_KEY", "control-plane-secret");
     mocks.query.mockReturnValue(asyncMessages([successResult()]));
 
@@ -156,7 +156,7 @@ describe("runProjectAgent Claude SDK options", () => {
   it("reports billed usage for both successful and failed terminal results", async () => {
     const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "quillra-agent-usage-"));
     tempDirectories.push(dataDirectory);
-    vi.stubEnv("DATABASE_URL", `file:${path.join(dataDirectory, "cms.sqlite")}`);
+    vi.stubEnv("QUILLRA_DATA_DIR", dataDirectory);
     const modelUsage = {
       "claude-sonnet-test": {
         inputTokens: 100,

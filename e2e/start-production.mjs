@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSafeChildEnv } from "../packages/api/dist/services/child-process-env.js";
+import pg from "../packages/api/node_modules/pg/lib/index.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.QUILLRA_E2E_PORT ?? "3417");
@@ -19,7 +20,6 @@ if (!Number.isInteger(smtpPort) || smtpPort < 1024 || smtpPort > 65_535 || smtpP
 }
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "quillra-e2e-"));
-const databasePath = path.join(dataDir, "cms.sqlite");
 const workspaceDir = path.join(dataDir, "workspaces");
 const origin = `http://localhost:${port}`;
 const mailboxPath = path.join(tmpdir(), `quillra-e2e-mailbox-${port}.jsonl`);
@@ -28,6 +28,35 @@ const { privateKey: githubAppPrivateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
+});
+
+// Each run gets its own empty Postgres database on the test server and drops
+// it again on exit.
+const adminDatabaseUrl =
+  process.env.TEST_DATABASE_URL?.trim() || "postgres://quillra:quillra@127.0.0.1:5432/quillra";
+const databaseName = `quillra_e2e_${randomBytes(8).toString("hex")}`;
+const databaseUrl = new URL(adminDatabaseUrl);
+databaseUrl.pathname = `/${databaseName}`;
+
+async function withAdminClient(operation) {
+  const client = new pg.Client({ connectionString: adminDatabaseUrl });
+  await client.connect();
+  try {
+    return await operation(client);
+  } finally {
+    await client.end();
+  }
+}
+
+await withAdminClient(async (client) => {
+  // A run that was killed before its cleanup leaves its database behind.
+  const stale = await client.query(
+    "SELECT datname FROM pg_database WHERE datname ~ '^quillra_e2e_[0-9a-f]+$'",
+  );
+  for (const { datname } of stale.rows) {
+    await client.query(`DROP DATABASE IF EXISTS "${datname}" WITH (FORCE)`);
+  }
+  await client.query(`CREATE DATABASE "${databaseName}"`);
 });
 
 const smtpServer = createServer((socket) => {
@@ -95,7 +124,8 @@ Object.assign(appEnvironment, {
   NODE_ENV: "production",
   HOST: "127.0.0.1",
   PORT: String(port),
-  DATABASE_URL: `file:${databasePath}`,
+  DATABASE_URL: databaseUrl.toString(),
+  QUILLRA_DATA_DIR: dataDir,
   WORKSPACE_DIR: workspaceDir,
   BETTER_AUTH_URL: origin,
   TRUSTED_ORIGINS: origin,
@@ -114,10 +144,15 @@ Object.assign(appEnvironment, {
   GITHUB_APP_OAUTH_CALLBACK_URL: `${origin}/api/github/connect/callback`,
 });
 
-function cleanup() {
+async function cleanup() {
   smtpServer.close();
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(mailboxPath, { force: true });
+  await withAdminClient((client) =>
+    client.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`),
+  ).catch((error) => {
+    console.error(`[e2e] Failed to drop ${databaseName}`, error);
+  });
 }
 
 const api = spawn(
@@ -148,14 +183,14 @@ process.once("SIGINT", () => stop("SIGINT"));
 process.once("SIGTERM", () => stop("SIGTERM"));
 process.once("SIGHUP", () => stop("SIGHUP"));
 
-api.once("error", (error) => {
+api.once("error", async (error) => {
   console.error("[e2e] Failed to launch the production API", error);
-  cleanup();
+  await cleanup();
   process.exit(1);
 });
 
-api.once("exit", (code, signal) => {
-  cleanup();
+api.once("exit", async (code, signal) => {
+  await cleanup();
   if (!stopping) {
     console.error(`[e2e] Production API exited unexpectedly (${signal ?? code ?? "unknown"})`);
   }

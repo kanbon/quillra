@@ -1,9 +1,6 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sqlAll, sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";
 
-const originalDatabaseUrl = process.env.DATABASE_URL;
 const originalAuthSecret = process.env.BETTER_AUTH_SECRET;
 const originalEncryptionKey = process.env.QUILLRA_ENCRYPTION_KEY;
 const originalGithubAppId = process.env.GITHUB_APP_ID;
@@ -11,16 +8,11 @@ const originalGithubAppPrivateKey = process.env.GITHUB_APP_PRIVATE_KEY;
 const originalGithubAppClientId = process.env.GITHUB_APP_CLIENT_ID;
 const originalGithubAppClientSecret = process.env.GITHUB_APP_CLIENT_SECRET;
 
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
-
 async function loadRuntime() {
   vi.resetModules();
   const service = await import("./github-user-connection.js");
-  const { rawSqlite } = await import("../db/index.js");
   const { encryptSecret } = await import("./crypto.js");
-  openDatabase = rawSqlite;
-  return { service, rawSqlite, encryptSecret };
+  return { service, encryptSecret };
 }
 
 function restoreEnv(key: string, value: string | undefined) {
@@ -28,9 +20,8 @@ function restoreEnv(key: string, value: string | undefined) {
   else process.env[key] = value;
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-github-user-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.BETTER_AUTH_SECRET = "github-user-test-secret";
   process.env.QUILLRA_ENCRYPTION_KEY = "b".repeat(64);
   process.env.GITHUB_APP_ID = "42";
@@ -40,41 +31,32 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetModules();
-  restoreEnv("DATABASE_URL", originalDatabaseUrl);
   restoreEnv("BETTER_AUTH_SECRET", originalAuthSecret);
   restoreEnv("QUILLRA_ENCRYPTION_KEY", originalEncryptionKey);
   restoreEnv("GITHUB_APP_ID", originalGithubAppId);
   restoreEnv("GITHUB_APP_PRIVATE_KEY", originalGithubAppPrivateKey);
   restoreEnv("GITHUB_APP_CLIENT_ID", originalGithubAppClientId);
   restoreEnv("GITHUB_APP_CLIENT_SECRET", originalGithubAppClientSecret);
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
-function insertUser(
-  sqlite: typeof import("../db/index.js")["rawSqlite"],
-  id: string,
-  email: string,
-) {
-  const now = Date.now();
-  sqlite
-    .prepare(
-      `INSERT INTO user
-        (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(id, id, email, 1, "member", now, now);
+async function insertUser(id: string, email: string) {
+  const now = new Date();
+  await sqlRun(
+    `INSERT INTO "user"
+      (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [id, id, email, true, "member", now, now],
+  );
 }
 
 describe("GitHub App user connections", () => {
   it("binds OAuth state to one user and consumes it only once", async () => {
-    const { service, rawSqlite } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    insertUser(rawSqlite, "user-b", "b@example.com");
+    const { service } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    await insertUser("user-b", "b@example.com");
 
     const flow = await service.issueGithubOauthState("user-a", "//attacker.example/path");
     expect(flow.state).not.toContain("=");
@@ -88,16 +70,15 @@ describe("GitHub App user connections", () => {
   });
 
   it("returns only repositories where the user has write access", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-a", "1", "alice", encryptSecret("user-token"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-a", "1", "alice", encryptSecret("user-token"), now, now],
+    );
 
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, _init?: RequestInit): Promise<Response> => {
@@ -178,16 +159,15 @@ describe("GitHub App user connections", () => {
   });
 
   it("does not misreport GitHub provider failures as missing write access", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-a", "1", "alice", encryptSecret("user-token"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-a", "1", "alice", encryptSecret("user-token"), now, now],
+    );
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ message: "unavailable" }, { status: 503 })),
@@ -201,16 +181,15 @@ describe("GitHub App user connections", () => {
   });
 
   it("continues installation and repository pagination beyond the first page", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-a", "1", "alice", encryptSecret("user-token"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-a", "1", "alice", encryptSecret("user-token"), now, now],
+    );
 
     vi.stubGlobal(
       "fetch",
@@ -261,16 +240,15 @@ describe("GitHub App user connections", () => {
   });
 
   it("reports the pagination safety ceiling as a provider error, not missing access", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-a", "1", "alice", encryptSecret("user-token"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-a", "1", "alice", encryptSecret("user-token"), now, now],
+    );
     const fetchMock = vi.fn(async () =>
       Response.json({
         installations: Array.from({ length: 100 }, (_, index) => ({
@@ -292,16 +270,15 @@ describe("GitHub App user connections", () => {
   it.each(["declared", "streamed"] as const)(
     "rejects an oversized %s raw repository response before buffering it",
     async (kind) => {
-      const { service, rawSqlite, encryptSecret } = await loadRuntime();
-      insertUser(rawSqlite, "user-a", "a@example.com");
-      const now = Date.now();
-      rawSqlite
-        .prepare(
-          `INSERT INTO github_user_connections
+      const { service, encryptSecret } = await loadRuntime();
+      await insertUser("user-a", "a@example.com");
+      const now = new Date();
+      await sqlRun(
+        `INSERT INTO github_user_connections
             (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-        .run("user-a", "1", "alice", encryptSecret("user-token"), now, now);
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+        ["user-a", "1", "alice", encryptSecret("user-token"), now, now],
+      );
 
       const cancelBody = vi.fn();
       vi.stubGlobal(
@@ -368,16 +345,15 @@ describe("GitHub App user connections", () => {
   );
 
   it("classifies GitHub's HTTP 403 rate-limit response as temporary", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-a", "1", "alice", encryptSecret("user-token"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-a", "1", "alice", encryptSecret("user-token"), now, now],
+    );
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -398,16 +374,14 @@ describe("GitHub App user connections", () => {
   });
 
   it("revokes the complete GitHub grant before deleting the local connection", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, refresh_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
         "user-a",
         "1",
         "alice",
@@ -415,7 +389,8 @@ describe("GitHub App user connections", () => {
         encryptSecret("refresh-token"),
         now,
         now,
-      );
+      ],
+    );
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }),
     );
@@ -431,25 +406,22 @@ describe("GitHub App user connections", () => {
       body: JSON.stringify({ access_token: "user-token" }),
     });
     expect(
-      rawSqlite
-        .prepare("SELECT user_id FROM github_user_connections WHERE user_id = ?")
-        .get("user-a"),
+      await sqlGet("SELECT user_id FROM github_user_connections WHERE user_id = $1", ["user-a"]),
     ).toBeUndefined();
   });
 
   it.each([404, 503])(
     "keeps the local connection when GitHub grant revocation returns HTTP %s",
     async (status) => {
-      const { service, rawSqlite, encryptSecret } = await loadRuntime();
-      insertUser(rawSqlite, "user-a", "a@example.com");
-      const now = Date.now();
-      rawSqlite
-        .prepare(
-          `INSERT INTO github_user_connections
+      const { service, encryptSecret } = await loadRuntime();
+      await insertUser("user-a", "a@example.com");
+      const now = new Date();
+      await sqlRun(
+        `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-        .run("user-a", "1", "alice", encryptSecret("user-token"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        ["user-a", "1", "alice", encryptSecret("user-token"), now, now],
+      );
       vi.stubGlobal(
         "fetch",
         vi.fn(async () => Response.json({}, { status })),
@@ -457,35 +429,32 @@ describe("GitHub App user connections", () => {
 
       await expect(service.disconnectGithubUser("user-a")).rejects.toThrow(/revocation failed/);
       expect(
-        rawSqlite
-          .prepare("SELECT user_id FROM github_user_connections WHERE user_id = ?")
-          .get("user-a"),
+        await sqlGet("SELECT user_id FROM github_user_connections WHERE user_id = $1", ["user-a"]),
       ).toEqual({ user_id: "user-a" });
     },
   );
 
   it("refreshes a near-expiry access token before revoking the grant", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, refresh_token,
            access_token_expires_at, refresh_token_expires_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
         "user-a",
         "1",
         "alice",
         encryptSecret("nearly-expired-token"),
         encryptSecret("refresh-token"),
-        now + 30_000,
-        now + 60_000,
+        new Date(now.getTime() + 30_000),
+        new Date(now.getTime() + 60_000),
         now,
         now,
-      );
+      ],
+    );
     const revokedTokens: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -514,23 +483,20 @@ describe("GitHub App user connections", () => {
 
     expect(revokedTokens).toEqual(["fresh-token"]);
     expect(
-      rawSqlite
-        .prepare("SELECT user_id FROM github_user_connections WHERE user_id = ?")
-        .get("user-a"),
+      await sqlGet("SELECT user_id FROM github_user_connections WHERE user_id = $1", ["user-a"]),
     ).toBeUndefined();
   });
 
   it("waits for an in-flight reconnect and revokes the newest grant", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-a", "1", "alice", encryptSecret("old-token"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-a", "1", "alice", encryptSecret("old-token"), now, now],
+    );
 
     let releaseExchange!: () => void;
     const exchangeGate = new Promise<void>((resolve) => {
@@ -571,34 +537,31 @@ describe("GitHub App user connections", () => {
     await expect(disconnect).resolves.toBeUndefined();
     expect(revokedTokens).toEqual(["new-token"]);
     expect(
-      rawSqlite
-        .prepare("SELECT user_id FROM github_user_connections WHERE user_id = ?")
-        .get("user-a"),
+      await sqlGet("SELECT user_id FROM github_user_connections WHERE user_id = $1", ["user-a"]),
     ).toBeUndefined();
   });
 
   async function runRefreshReconnectRace(mode: "disconnect" | "reset") {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, refresh_token,
            access_token_expires_at, refresh_token_expires_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
         "user-a",
         "1",
         "alice",
         encryptSecret("expired-token"),
         encryptSecret("refresh-token"),
-        now - 1,
-        now + 60_000,
+        new Date(now.getTime() - 1),
+        new Date(now.getTime() + 60_000),
         now,
         now,
-      );
+      ],
+    );
 
     let releaseRefresh!: () => void;
     const refreshGate = new Promise<void>((resolve) => {
@@ -668,9 +631,7 @@ describe("GitHub App user connections", () => {
     await expect(lifecycle).resolves.toBeUndefined();
     expect(revokedTokens).toEqual(["reconnected-token"]);
     expect(
-      rawSqlite
-        .prepare("SELECT user_id FROM github_user_connections WHERE user_id = ?")
-        .get("user-a"),
+      await sqlGet("SELECT user_id FROM github_user_connections WHERE user_id = $1", ["user-a"]),
     ).toBeUndefined();
     if (mode === "reset") expect(finalize).toHaveBeenCalledOnce();
   }
@@ -684,17 +645,19 @@ describe("GitHub App user connections", () => {
   });
 
   it("revokes every user grant before finalizing an App reset", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    insertUser(rawSqlite, "user-b", "b@example.com");
-    const now = Date.now();
-    const insertConnection = rawSqlite.prepare(
-      `INSERT INTO github_user_connections
-        (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    );
-    insertConnection.run("user-a", "1", "alice", encryptSecret("token-a"), now, now);
-    insertConnection.run("user-b", "2", "bob", encryptSecret("token-b"), now, now);
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    await insertUser("user-b", "b@example.com");
+    const now = new Date();
+    const insertConnection = (userId: string, githubUserId: string, login: string, token: string) =>
+      sqlRun(
+        `INSERT INTO github_user_connections
+          (user_id, github_user_id, github_login, access_token, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [userId, githubUserId, login, encryptSecret(token), now, now],
+      );
+    await insertConnection("user-a", "1", "alice", "token-a");
+    await insertConnection("user-b", "2", "bob", "token-b");
 
     const revokedTokens: string[] = [];
     vi.stubGlobal(
@@ -714,20 +677,19 @@ describe("GitHub App user connections", () => {
 
     expect(revokedTokens.sort()).toEqual(["token-a", "token-b"]);
     expect(finalized).toBe(true);
-    expect(rawSqlite.prepare("SELECT user_id FROM github_user_connections").all()).toHaveLength(0);
+    expect(await sqlAll("SELECT user_id FROM github_user_connections")).toHaveLength(0);
   });
 
   it("keeps App credentials available for retry when a bulk revocation fails", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-a", "1", "alice", encryptSecret("token-a"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-a", "1", "alice", encryptSecret("token-a"), now, now],
+    );
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({}, { status: 503 })),
@@ -737,22 +699,21 @@ describe("GitHub App user connections", () => {
     await expect(service.disconnectAllGithubUsers(finalize)).rejects.toThrow(/revocation failed/);
 
     expect(finalize).not.toHaveBeenCalled();
-    expect(rawSqlite.prepare("SELECT user_id FROM github_user_connections").all()).toEqual([
+    expect(await sqlAll("SELECT user_id FROM github_user_connections")).toEqual([
       { user_id: "user-a" },
     ]);
   });
 
   it("invalidates stale local grants without a network call when the App is gone", async () => {
-    const { service, rawSqlite, encryptSecret } = await loadRuntime();
-    insertUser(rawSqlite, "user-a", "a@example.com");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
+    const { service, encryptSecret } = await loadRuntime();
+    await insertUser("user-a", "a@example.com");
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
           (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-a", "1", "alice", encryptSecret("token-a"), now, now);
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-a", "1", "alice", encryptSecret("token-a"), now, now],
+    );
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const finalize = vi.fn();
@@ -761,6 +722,6 @@ describe("GitHub App user connections", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(finalize).toHaveBeenCalledOnce();
-    expect(rawSqlite.prepare("SELECT user_id FROM github_user_connections").all()).toHaveLength(0);
+    expect(await sqlAll("SELECT user_id FROM github_user_connections")).toHaveLength(0);
   });
 });

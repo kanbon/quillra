@@ -37,13 +37,13 @@ export type SendResult =
 type Backend = "none" | "resend" | "smtp";
 
 async function getBackend(): Promise<Backend> {
-  const raw = (await getInstanceSetting("EMAIL_PROVIDER") ?? "none").trim().toLowerCase();
+  const raw = ((await getInstanceSetting("EMAIL_PROVIDER")) ?? "none").trim().toLowerCase();
   if (raw === "resend" || raw === "smtp" || raw === "none") return raw;
   return "none";
 }
 
 async function getFrom(): Promise<string> {
-  return await getInstanceSetting("EMAIL_FROM") || "Quillra <noreply@localhost>";
+  return (await getInstanceSetting("EMAIL_FROM")) || "Quillra <noreply@localhost>";
 }
 
 function asArray(to: string | string[]): string[] {
@@ -108,10 +108,10 @@ let smtpTransportKey = "";
 async function getSmtpTransport(): Promise<Transporter | null> {
   const host = await getInstanceSetting("SMTP_HOST");
   if (!host) return null;
-  const port = Number(await getInstanceSetting("SMTP_PORT") ?? "587");
+  const port = Number((await getInstanceSetting("SMTP_PORT")) ?? "587");
   const user = await getInstanceSetting("SMTP_USER");
   const password = await getInstanceSetting("SMTP_PASSWORD");
-  const secure = (await getInstanceSetting("SMTP_SECURE") ?? "").toLowerCase() === "true";
+  const secure = ((await getInstanceSetting("SMTP_SECURE")) ?? "").toLowerCase() === "true";
 
   const key = `${host}|${port}|${user ?? ""}|${password ? "yes" : "no"}|${secure}`;
   if (smtpTransport && smtpTransportKey === key) return smtpTransport;

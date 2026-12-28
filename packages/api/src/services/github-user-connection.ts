@@ -28,7 +28,6 @@ type GithubConnectionRow = {
   refresh_token_expires_at: number | null;
 };
 
-
 type GithubTokenResponse = {
   access_token?: string;
   expires_in?: number;
@@ -545,7 +544,10 @@ export function disconnectGithubUser(userId: string): Promise<void> {
   return disconnect;
 }
 
-async function performGithubAppReset(revokeRemote: boolean, finalize: () => void | Promise<void>): Promise<void> {
+async function performGithubAppReset(
+  revokeRemote: boolean,
+  finalize: () => void | Promise<void>,
+): Promise<void> {
   githubAppResetting = true;
   try {
     // Let exchanges that started before the reset settle. New exchanges and
@@ -581,7 +583,10 @@ async function performGithubAppReset(revokeRemote: boolean, finalize: () => void
   }
 }
 
-function resetGithubUserConnections(revokeRemote: boolean, finalize: () => void | Promise<void>): Promise<void> {
+function resetGithubUserConnections(
+  revokeRemote: boolean,
+  finalize: () => void | Promise<void>,
+): Promise<void> {
   if (githubAppReset) return githubAppReset;
   const reset = performGithubAppReset(revokeRemote, finalize);
   githubAppReset = reset;

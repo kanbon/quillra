@@ -17,7 +17,7 @@ Four pieces make that work:
 1. **A React SPA** in the browser where the user chats, sees a live preview,
    and hits publish.
 2. **A Hono control plane** that owns the websocket chat loop, one persistent
-   credential-free Git working copy per project, and a SQLite database for
+   credential-free Git working copy per project, and a Postgres database for
    users, projects, memberships, conversations, and usage.
 3. **The Claude Agent SDK** running in-process inside the backend. When a
    message arrives, the backend runs `query(...)` against the workspace clone
@@ -151,12 +151,24 @@ features don't become a diff on a 2,000-line entrypoint.
 
 ### Database (`src/db/`)
 
-SQLite via Drizzle. Three files:
+Postgres via Drizzle and node-postgres. The files:
 
+- `index.ts` - connection pool, the Drizzle handle, and the boot-time
+  migration run.
 - `schema.ts` - re-exports the full schema (app + auth).
 - `app-schema.ts` - projects, memberships, conversations, messages, usage,
   instance settings.
 - `auth-schema.ts` - Better Auth tables (users, sessions, accounts).
+- `locks.ts` - transaction-scoped advisory locks for check-then-write
+  sequences such as invite acceptance and the first-owner claim.
+- `errors.ts` - helpers for recognising Postgres error codes.
+
+The SQL migrations in `packages/api/drizzle` are generated from the schema
+with `pnpm db:generate` and applied automatically at boot under an advisory
+lock, so concurrent starts wait for each other. Every database call is
+asynchronous. Postgres runs transactions concurrently, so any sequence that
+reads and then writes based on what it read needs a transaction plus either a
+lock from `locks.ts` or a single atomic statement.
 
 Better Auth owns the user table; Quillra app tables reference `user.id` by
 foreign key. There is no separate "owner" table: ownership is represented
@@ -417,5 +429,5 @@ services/agent-humanizer.test.ts     tool-call to plain-language translation
 `pnpm test` runs the Vitest suites across the workspace via Turbo, including
 fresh-database and passwordless-auth integration coverage. `pnpm test:e2e`
 builds the production application, launches it against an empty temporary
-SQLite database and local SMTP server, and uses Playwright to complete owner,
+Postgres database and local SMTP server, and uses Playwright to complete owner,
 collaborator, and client signup. Both run on every PR via the CI workflow.

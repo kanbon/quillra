@@ -5,6 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../../lib/auth.js";
+import { sqlRun, useFreshDatabase } from "../../test-support/database.js";
 
 const workspaceMocks = vi.hoisted(() => ({
   authenticatedGitForProject: vi.fn(),
@@ -27,7 +28,6 @@ vi.mock("../../services/workspace.js", () => ({
 vi.mock("../../services/framework.js", () => frameworkMocks);
 
 const controlledEnvironmentKeys = [
-  "DATABASE_URL",
   "BETTER_AUTH_SECRET",
   "QUILLRA_ENCRYPTION_KEY",
   "NODE_ENV",
@@ -40,7 +40,6 @@ const originalEnvironment = new Map(
 let tempDirectory: string;
 let repoPath: string;
 let lockActive = false;
-let openDatabase: typeof import("../../db/index.js")["rawSqlite"] | null = null;
 
 function restoreEnvironment() {
   for (const key of controlledEnvironmentKeys) {
@@ -57,13 +56,13 @@ function locked<T extends unknown[], R>(result: R) {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await useFreshDatabase();
   tempDirectory = fs.realpathSync.native(
     mkdtempSync(path.join(tmpdir(), "quillra-workspace-route-locks-")),
   );
   repoPath = path.join(tempDirectory, "repo");
   fs.mkdirSync(path.join(repoPath, ".git"), { recursive: true });
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
   process.env.BETTER_AUTH_SECRET = "quillra-workspace-route-locks-secret";
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.NODE_ENV = "test";
@@ -87,8 +86,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.resetModules();
@@ -98,34 +95,29 @@ afterEach(() => {
 
 async function createApp() {
   vi.resetModules();
-  const [{ rawSqlite }, { filesRouter }, { publishRouter }] = await Promise.all([
-    import("../../db/index.js"),
+  const [{ filesRouter }, { publishRouter }] = await Promise.all([
     import("./files.js"),
     import("./publish.js"),
   ]);
-  openDatabase = rawSqlite;
-  const now = Date.now();
-  rawSqlite
-    .prepare(
-      `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-       VALUES ('owner-1', 'Owner', 'owner@example.com', 1, ?, ?)`,
-    )
-    .run(now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO projects
-         (id, name, github_repo_full_name, github_installation_id, github_repository_id,
-          default_branch, migration_target, created_at, updated_at)
-       VALUES ('project-1', 'Project One', 'example/site', '11', '101',
-               'main', 'astro', ?, ?)`,
-    )
-    .run(now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-       VALUES ('membership-1', 'project-1', 'owner-1', 'admin', ?)`,
-    )
-    .run(now);
+  const now = new Date();
+  await sqlRun(
+    `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+     VALUES ('owner-1', 'Owner', 'owner@example.com', true, $1, $2)`,
+    [now, now],
+  );
+  await sqlRun(
+    `INSERT INTO projects
+       (id, name, github_repo_full_name, github_installation_id, github_repository_id,
+        default_branch, migration_target, created_at, updated_at)
+     VALUES ('project-1', 'Project One', 'example/site', '11', '101',
+             'main', 'astro', $1, $2)`,
+    [now, now],
+  );
+  await sqlRun(
+    `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+     VALUES ('membership-1', 'project-1', 'owner-1', 'admin', $1)`,
+    [now],
+  );
 
   type Variables = {
     user: SessionUser | null;

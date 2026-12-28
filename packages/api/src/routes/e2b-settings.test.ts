@@ -1,9 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../lib/auth.js";
+import { sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";
 
 const e2bMocks = vi.hoisted(() => {
   const successfulReport = () => ({
@@ -58,7 +56,6 @@ vi.mock("../services/e2b-runtime.js", () => ({
 }));
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "BETTER_AUTH_SECRET",
   "QUILLRA_ENCRYPTION_KEY",
   "QUILLRA_SETUP_TOKEN",
@@ -71,9 +68,6 @@ const CONTROLLED_ENV_KEYS = [
 
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
 
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
-
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
     const value = originalEnv.get(key);
@@ -84,34 +78,26 @@ function restoreEnvironment() {
 
 async function loadRuntime() {
   vi.resetModules();
-  const [{ setupRouter }, { adminRouter }, database, settings] = await Promise.all([
+  const [{ setupRouter }, { adminRouter }, settings] = await Promise.all([
     import("./setup.js"),
     import("./admin.js"),
-    import("../db/index.js"),
     import("../services/instance-settings.js"),
   ]);
-  openDatabase = database.rawSqlite;
   return {
     setupRouter,
     adminRouter,
-    rawSqlite: database.rawSqlite,
     settings,
   };
 }
 
-function insertUser(
-  database: typeof import("../db/index.js")["rawSqlite"],
-  id: string,
-  role: "owner" | "member",
-) {
-  const now = Date.now();
-  database
-    .prepare(
-      `INSERT INTO user
-        (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-       VALUES (?, ?, ?, 1, ?, ?, ?)`,
-    )
-    .run(id, id, `${id}@example.com`, role, now, now);
+async function insertUser(id: string, role: "owner" | "member") {
+  const now = new Date();
+  await sqlRun(
+    `INSERT INTO "user"
+      (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, true, $4, $5, $6)`,
+    [id, id, `${id}@example.com`, role, now, now],
+  );
 }
 
 function adminApp(
@@ -127,9 +113,8 @@ function adminApp(
   return app;
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-e2b-settings-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.BETTER_AUTH_SECRET = "quillra-e2b-settings-auth-secret";
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.QUILLRA_SETUP_TOKEN = "quillra-e2b-setup-token";
@@ -146,16 +131,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.resetModules();
   restoreEnvironment();
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 describe("E2B setup configuration", () => {
   it("requires setup access, validates input, verifies live, and never returns the key", async () => {
-    const { setupRouter, rawSqlite, settings } = await loadRuntime();
+    const { setupRouter, settings } = await loadRuntime();
     const apiKey = "e2b_setup_secret_never_returned";
 
     const unauthorized = await setupRouter.request("/e2b", {
@@ -224,11 +206,12 @@ describe("E2B setup configuration", () => {
     });
     expect(await settings.getInstanceSetting("E2B_API_KEY")).toBe(apiKey);
     expect(await settings.getInstanceSetting("E2B_ENABLED")).toBe("true");
-    const stored = rawSqlite
-      .prepare("SELECT value FROM instance_settings WHERE key = ?")
-      .get("E2B_API_KEY") as { value: string };
-    expect(stored.value).toMatch(/^v1:/);
-    expect(stored.value).not.toContain(apiKey);
+    const stored = await sqlGet<{ value: string }>(
+      "SELECT value FROM instance_settings WHERE key = $1",
+      ["E2B_API_KEY"],
+    );
+    expect(stored?.value).toMatch(/^v1:/);
+    expect(stored?.value).not.toContain(apiKey);
   });
 
   it("requires persisted verification state but can verify an environment-managed key", async () => {
@@ -290,9 +273,9 @@ describe("E2B setup configuration", () => {
 
 describe("E2B owner settings", () => {
   it("enforces owner access and returns status without a credential value", async () => {
-    const { adminRouter, rawSqlite, settings } = await loadRuntime();
-    insertUser(rawSqlite, "owner-1", "owner");
-    insertUser(rawSqlite, "member-1", "member");
+    const { adminRouter, settings } = await loadRuntime();
+    await insertUser("owner-1", "owner");
+    await insertUser("member-1", "member");
     await settings.setInstanceSettingsAtomically([
       { key: "E2B_API_KEY", value: "e2b_status_secret" },
       { key: "E2B_ENABLED", value: "true" },
@@ -327,8 +310,8 @@ describe("E2B owner settings", () => {
   });
 
   it("keeps the previous configuration when verification or cleanup fails", async () => {
-    const { adminRouter, rawSqlite, settings } = await loadRuntime();
-    insertUser(rawSqlite, "owner-1", "owner");
+    const { adminRouter, settings } = await loadRuntime();
+    await insertUser("owner-1", "owner");
     await settings.setInstanceSettingsAtomically([
       { key: "E2B_API_KEY", value: "e2b_previous_secret" },
       { key: "E2B_ENABLED", value: "true" },
@@ -368,8 +351,8 @@ describe("E2B owner settings", () => {
   });
 
   it("replaces and resets credentials only inside the runtime rotation hook", async () => {
-    const { adminRouter, rawSqlite, settings } = await loadRuntime();
-    insertUser(rawSqlite, "owner-1", "owner");
+    const { adminRouter, settings } = await loadRuntime();
+    await insertUser("owner-1", "owner");
     await settings.setInstanceSettingsAtomically([
       { key: "E2B_API_KEY", value: "e2b_old_secret" },
       { key: "E2B_ENABLED", value: "true" },
@@ -411,8 +394,8 @@ describe("E2B owner settings", () => {
   it("disables an environment-managed key without claiming to delete it", async () => {
     const apiKey = "e2b_environment_reset_secret";
     process.env.E2B_API_KEY = apiKey;
-    const { adminRouter, rawSqlite, settings } = await loadRuntime();
-    insertUser(rawSqlite, "owner-1", "owner");
+    const { adminRouter, settings } = await loadRuntime();
+    await insertUser("owner-1", "owner");
     await settings.setInstanceSettingsAtomically([
       { key: "E2B_ENABLED", value: "true" },
       { key: "E2B_VERIFIED_AT", value: "2026-07-01T00:00:00.000Z" },

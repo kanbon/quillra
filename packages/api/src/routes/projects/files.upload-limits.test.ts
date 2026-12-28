@@ -4,6 +4,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../../lib/auth.js";
+import { sqlRun, useFreshDatabase } from "../../test-support/database.js";
 
 const workspaceMocks = vi.hoisted(() => ({
   ensureRepoCloned: vi.fn(),
@@ -27,17 +28,15 @@ vi.mock("../../services/workspace.js", () => ({
 vi.mock("../../services/framework.js", () => frameworkMocks);
 vi.mock("sharp", () => ({ default: sharpMocks.sharp }));
 
-const originalDatabaseUrl = process.env.DATABASE_URL;
 let tempDirectory: string;
 let repoPath: string;
 let lockActive = false;
-let openDatabase: typeof import("../../db/index.js")["rawSqlite"] | null = null;
 
-beforeEach(() => {
+beforeEach(async () => {
+  await useFreshDatabase();
   tempDirectory = realpathSync.native(mkdtempSync(path.join(tmpdir(), "quillra-upload-limits-")));
   repoPath = path.join(tempDirectory, "repo");
   mkdirSync(path.join(repoPath, ".git"), { recursive: true });
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
   lockActive = false;
   workspaceMocks.ensureRepoCloned.mockReset();
   workspaceMocks.runInProjectLock.mockReset();
@@ -87,42 +86,31 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.resetModules();
   vi.restoreAllMocks();
-  if (originalDatabaseUrl === undefined) Reflect.deleteProperty(process.env, "DATABASE_URL");
-  else process.env.DATABASE_URL = originalDatabaseUrl;
   rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 async function createApp() {
   vi.resetModules();
-  const [{ rawSqlite }, filesModule] = await Promise.all([
-    import("../../db/index.js"),
-    import("./files.js"),
-  ]);
-  openDatabase = rawSqlite;
-  const now = Date.now();
-  rawSqlite
-    .prepare(
-      `INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-       VALUES ('owner-1', 'Owner', 'owner@example.com', 1, ?, ?)`,
-    )
-    .run(now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO projects
-         (id, name, github_repo_full_name, default_branch, created_at, updated_at)
-       VALUES ('project-1', 'Project One', 'example/site', 'main', ?, ?)`,
-    )
-    .run(now, now);
-  rawSqlite
-    .prepare(
-      `INSERT INTO project_members (id, project_id, user_id, role, created_at)
-       VALUES ('membership-1', 'project-1', 'owner-1', 'admin', ?)`,
-    )
-    .run(now);
+  const filesModule = await import("./files.js");
+  const now = new Date();
+  await sqlRun(
+    `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+     VALUES ('owner-1', 'Owner', 'owner@example.com', true, $1, $2)`,
+    [now, now],
+  );
+  await sqlRun(
+    `INSERT INTO projects
+       (id, name, github_repo_full_name, default_branch, created_at, updated_at)
+     VALUES ('project-1', 'Project One', 'example/site', 'main', $1, $2)`,
+    [now, now],
+  );
+  await sqlRun(
+    `INSERT INTO project_members (id, project_id, user_id, role, created_at)
+     VALUES ('membership-1', 'project-1', 'owner-1', 'admin', $1)`,
+    [now],
+  );
 
   type Variables = {
     user: SessionUser | null;

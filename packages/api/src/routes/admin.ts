@@ -602,7 +602,7 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
     const r = await requireOwner(c);
     if ("error" in r) return r.error;
     const rows = await listUsageLimitRows();
-    const alertEmail = await getInstanceSetting("USAGE_ALERT_EMAIL") ?? "";
+    const alertEmail = (await getInstanceSetting("USAGE_ALERT_EMAIL")) ?? "";
     const fallbackEmail = (await getOwnerEmail()) ?? "";
     return c.json({ rows, alertEmail, fallbackEmail });
   })

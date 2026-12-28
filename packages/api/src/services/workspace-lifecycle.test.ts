@@ -94,7 +94,7 @@ vi.mock("./e2b-runtime.js", () => ({
   getDefaultE2BRuntime: () => e2bRuntimeMock,
 }));
 
-import { rawSqlite } from "../db/index.js";
+import { sqlRun } from "../test-support/database.js";
 import { E2B_RELAY_STATUS_HEADER, E2B_RELAY_UPSTREAM_UNAVAILABLE } from "./e2b-preview-relay.js";
 import {
   issuePreviewCapability,
@@ -147,8 +147,8 @@ afterEach(async () => {
     await removeDeletedProjectWorkspace(projectId).catch(() => undefined);
   }
   for (const projectId of cleanupProjectIds) {
-    rawSqlite.prepare("DELETE FROM project_sandboxes WHERE project_id = ?").run(projectId);
-    rawSqlite.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
+    await sqlRun("DELETE FROM project_sandboxes WHERE project_id = $1", [projectId]);
+    await sqlRun("DELETE FROM projects WHERE id = $1", [projectId]);
   }
   cleanupProjectIds.clear();
   if (originalWorkspaceDirectory === undefined) {
@@ -159,14 +159,14 @@ afterEach(async () => {
   fs.rmSync(tempDirectory, { recursive: true, force: true });
 });
 
-function ensureProjectRow(projectId: string): void {
-  rawSqlite
-    .prepare(
-      `INSERT OR IGNORE INTO projects
-         (id, name, github_repo_full_name, github_binding_generation, default_branch)
-       VALUES (?, ?, 'example/site', 1, 'main')`,
-    )
-    .run(projectId, projectId);
+async function ensureProjectRow(projectId: string): Promise<void> {
+  await sqlRun(
+    `INSERT INTO projects
+       (id, name, github_repo_full_name, github_binding_generation, default_branch)
+     VALUES ($1, $2, 'example/site', 1, 'main')
+     ON CONFLICT DO NOTHING`,
+    [projectId, projectId],
+  );
 }
 
 function deferred<T>() {
@@ -418,7 +418,7 @@ describe("project workspace lifecycle", () => {
   it("cancels and waits for an active locked writer before resetting its repository", async () => {
     const projectId = "agent-writer-reset";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "in-progress"), "agent output");
@@ -645,7 +645,7 @@ describe("project workspace lifecycle", () => {
   it("keeps writers blocked until every concurrent workspace reset has completed", async () => {
     const projectId = "concurrent-reset";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
 
@@ -712,7 +712,7 @@ describe("project workspace lifecycle", () => {
   it("stops and destroys the remote preview before reset removes local files", async () => {
     const projectId = "busy-preview-delete";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");
@@ -733,7 +733,7 @@ describe("project workspace lifecycle", () => {
   it("installs once in the isolated preview and starts only after a successful install", async () => {
     const projectId = "preview-install";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(
@@ -786,7 +786,7 @@ describe("project workspace lifecycle", () => {
   it("marks a cached preview wake as warm when dependency setup is skipped", async () => {
     const projectId = "preview-warm-cache";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(
@@ -814,7 +814,7 @@ describe("project workspace lifecycle", () => {
   it("coalesces concurrent preview starts instead of restarting the same project twice", async () => {
     const projectId = "coalesced-preview-start";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");
@@ -840,7 +840,7 @@ describe("project workspace lifecycle", () => {
   it("clears a failed preview before a finite workspace install", async () => {
     const projectId = "failed-preview-workspace-install";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(
@@ -897,7 +897,7 @@ describe("project workspace lifecycle", () => {
   it("reports a terminal dependency-install error instead of remaining on installing", async () => {
     const projectId = "failed-workspace-install";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "package.json"), '{"name":"broken-install"}');
@@ -928,7 +928,7 @@ describe("project workspace lifecycle", () => {
   it("ensures dependencies inside the same isolated agent command operation", async () => {
     const projectId = "agent-command-dependencies";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(
@@ -959,10 +959,8 @@ describe("project workspace lifecycle", () => {
   it("does not let a stale finite command clear the current binding's preview", async () => {
     const projectId = "stale-finite-command";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
-    rawSqlite
-      .prepare("UPDATE projects SET github_binding_generation = 2 WHERE id = ?")
-      .run(projectId);
+    await ensureProjectRow(projectId);
+    await sqlRun("UPDATE projects SET github_binding_generation = 2 WHERE id = $1", [projectId]);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(
@@ -1003,7 +1001,7 @@ describe("project workspace lifecycle", () => {
   it("reinstalls dependencies while holding the reset lock", async () => {
     const projectId = "reset-dependency-reinstall";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "package.json"), '{"name":"reset-install"}');
@@ -1032,7 +1030,7 @@ describe("project workspace lifecycle", () => {
   it("does not publish process state when the preview exits before startup returns", async () => {
     const projectId = "preview-exits-during-start";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");
@@ -1062,7 +1060,7 @@ describe("project workspace lifecycle", () => {
   it("treats an unexpected zero exit as a failed preview", async () => {
     const projectId = "preview-zero-exit";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");
@@ -1106,7 +1104,7 @@ describe("project workspace lifecycle", () => {
   it("shows a monitor failure without fabricating a dev-server exit code", async () => {
     const projectId = "preview-monitor-failure";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");
@@ -1148,7 +1146,7 @@ describe("project workspace lifecycle", () => {
   it("ignores a late exit callback from a superseded launch even when its PID is reused", async () => {
     const projectId = "preview-reused-pid";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");
@@ -1189,7 +1187,7 @@ describe("project workspace lifecycle", () => {
   it("keeps the active preview when replacement preparation is invalid", async () => {
     const projectId = "preview-invalid-replacement";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");
@@ -1221,7 +1219,7 @@ describe("project workspace lifecycle", () => {
   it("keeps probing a slow preview until the running process becomes ready", async () => {
     const projectId = "slow-preview-ready";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");
@@ -1250,7 +1248,7 @@ describe("project workspace lifecycle", () => {
   it("does not activate a preview on the relay's synthetic not-ready response", async () => {
     const projectId = "relay-target-not-ready";
     cleanupProjectIds.add(projectId);
-    ensureProjectRow(projectId);
+    await ensureProjectRow(projectId);
     const repoPath = projectRepoPath(projectId);
     fs.mkdirSync(repoPath, { recursive: true });
     fs.writeFileSync(path.join(repoPath, "index.html"), "preview");

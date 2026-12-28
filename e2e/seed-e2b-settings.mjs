@@ -7,34 +7,22 @@
  * fake credential in the child-process environment. It is loaded exclusively
  * by e2e/start-production.mjs.
  */
-import Database from "../packages/api/node_modules/better-sqlite3/lib/index.js";
-
 if (process.env.QUILLRA_E2E_SEED_E2B !== "1") {
   throw new Error("The E2B E2E seed may only run in the isolated Playwright fixture.");
 }
 
-const rawDatabaseUrl = process.env.DATABASE_URL;
-if (!rawDatabaseUrl?.startsWith("file:")) {
-  throw new Error("The Playwright E2E fixture requires a file-backed SQLite database.");
+if (!/^postgres(ql)?:\/\/[^/]+\/quillra_e2e_[0-9a-f]+$/.test(process.env.DATABASE_URL ?? "")) {
+  throw new Error("The Playwright E2E fixture requires its own throwaway Postgres database.");
 }
 
-const database = new Database(rawDatabaseUrl.slice("file:".length));
-try {
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS instance_settings (
-      key TEXT PRIMARY KEY,
-      value TEXT,
-      updated_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer))
-    )
-  `);
-  const upsert = database.prepare(
-    `INSERT INTO instance_settings (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE
-       SET value = excluded.value, updated_at = excluded.updated_at`,
-  );
-  const now = Date.now();
-  upsert.run("E2B_ENABLED", "true", now);
-  upsert.run("E2B_VERIFIED_AT", new Date(now).toISOString(), now);
-} finally {
-  database.close();
-}
+// Importing the database module applies the schema migrations first. The API
+// entrypoint that loads after this preload reuses the same module and pool.
+const { pool } = await import("../packages/api/dist/db/index.js");
+const now = new Date();
+await pool.query(
+  `INSERT INTO instance_settings (key, value, updated_at)
+   VALUES ('E2B_ENABLED', 'true', $1), ('E2B_VERIFIED_AT', $2, $1)
+   ON CONFLICT (key) DO UPDATE
+     SET value = excluded.value, updated_at = excluded.updated_at`,
+  [now, now.toISOString()],
+);

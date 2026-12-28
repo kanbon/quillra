@@ -1,9 +1,8 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { Hono } from "hono";
+import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../lib/auth.js";
+import { sqlAll, sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";
 
 const EXPECTED_TABLES = [
   "account",
@@ -34,7 +33,6 @@ const EXPECTED_TABLES = [
 ] as const;
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "BETTER_AUTH_SECRET",
   "QUILLRA_ENCRYPTION_KEY",
   "QUILLRA_SETUP_TOKEN",
@@ -46,15 +44,8 @@ const CONTROLLED_ENV_KEYS = [
 
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
 
-let tempDirectory: string;
-let databasePath: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
-
-function closeDatabase() {
-  if (!openDatabase) return;
-  openDatabase.close();
-  openDatabase = null;
-}
+const PUBLIC_TABLES_QUERY =
+  "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'";
 
 function restoreEnvironment() {
   for (const key of CONTROLLED_ENV_KEYS) {
@@ -70,26 +61,32 @@ function restoreEnvironment() {
 async function loadSetupRuntime() {
   vi.resetModules();
   const { setupRouter } = await import("./setup.js");
-  const { rawSqlite } = await import("../db/index.js");
-  openDatabase = rawSqlite;
   const { fixedWindowRateLimiter } = await import("../lib/fixed-window-rate-limit.js");
   fixedWindowRateLimiter.clear();
-  return { setupRouter, rawSqlite };
+  return { setupRouter };
 }
 
-function tableNames(database: typeof import("../db/index.js")["rawSqlite"]): string[] {
-  const rows = database
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-    )
-    .all() as Array<{ name: string }>;
-  return rows.map((row) => row.name);
+// Sorted in JavaScript so the result does not depend on the database collation.
+async function tableNames(): Promise<string[]> {
+  const rows = await sqlAll<{ name: string }>(PUBLIC_TABLES_QUERY);
+  return rows.map((row) => row.name).sort();
 }
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-first-install-"));
-  databasePath = path.join(tempDirectory, "cms.sqlite");
-  process.env.DATABASE_URL = `file:${databasePath}`;
+// Reads the table list over a separate connection, so it works before the code
+// under test has imported db/index.js and applied the schema.
+async function tableNamesBeforeBoot(): Promise<string[]> {
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    const result = await client.query<{ name: string }>(PUBLIC_TABLES_QUERY);
+    return result.rows.map((row) => row.name).sort();
+  } finally {
+    await client.end();
+  }
+}
+
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.BETTER_AUTH_SECRET = "quillra-setup-test-auth-secret";
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.QUILLRA_SETUP_TOKEN = "quillra-setup-test-token";
@@ -100,23 +97,20 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  closeDatabase();
   vi.resetModules();
   restoreEnvironment();
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 describe("first-install database bootstrap", () => {
   it("does not let a project-scoped client session inherit setup-owner access", async () => {
-    const { setupRouter, rawSqlite } = await loadSetupRuntime();
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO user
-           (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-         VALUES (?, ?, ?, 1, 'owner', ?, ?)`,
-      )
-      .run("owner-1", "Owner", "owner@example.com", now, now);
+    const { setupRouter } = await loadSetupRuntime();
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user"
+           (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, true, 'owner', $4, $5)`,
+      ["owner-1", "Owner", "owner@example.com", now, now],
+    );
 
     const app = new Hono<{
       Variables: {
@@ -151,16 +145,14 @@ describe("first-install database bootstrap", () => {
     expect(save.status).toBe(403);
     await expect(save.json()).resolves.toEqual({ error: "Owner only" });
     expect(
-      rawSqlite
-        .prepare("SELECT value FROM instance_settings WHERE key = 'ANTHROPIC_API_KEY'")
-        .get(),
+      await sqlGet("SELECT value FROM instance_settings WHERE key = 'ANTHROPIC_API_KEY'"),
     ).toBeUndefined();
   });
 
   it("creates the complete schema and serves the setup API from an empty database", async () => {
-    expect(existsSync(databasePath)).toBe(false);
+    expect(await tableNamesBeforeBoot()).toEqual([]);
 
-    const { setupRouter, rawSqlite } = await loadSetupRuntime();
+    const { setupRouter } = await loadSetupRuntime();
     const statusResponse = await setupRouter.request("/status");
 
     expect(statusResponse.status).toBe(200);
@@ -169,7 +161,7 @@ describe("first-install database bootstrap", () => {
       needsOwner: true,
       access: "token-required",
     });
-    expect(tableNames(rawSqlite)).toEqual(EXPECTED_TABLES);
+    expect(await tableNames()).toEqual(EXPECTED_TABLES);
 
     const unauthorizedSave = await setupRouter.request("/save", {
       method: "POST",
@@ -204,15 +196,15 @@ describe("first-install database bootstrap", () => {
     });
     expect(saveResponse.status).toBe(200);
 
-    const stored = rawSqlite
-      .prepare("SELECT value FROM instance_settings WHERE key = ?")
-      .get("ANTHROPIC_API_KEY") as { value: string };
+    const stored = (await sqlGet("SELECT value FROM instance_settings WHERE key = $1", [
+      "ANTHROPIC_API_KEY",
+    ])) as { value: string };
     expect(stored.value).toMatch(/^v1:/);
     expect(stored.value).not.toContain("test-anthropic-key");
   });
 
   it("rejects generic GitHub App writes atomically while preserving normal setup saves", async () => {
-    const { setupRouter, rawSqlite } = await loadSetupRuntime();
+    const { setupRouter } = await loadSetupRuntime();
     const unlockResponse = await setupRouter.request("/unlock", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -220,9 +212,11 @@ describe("first-install database bootstrap", () => {
     });
     const cookie = unlockResponse.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
 
-    rawSqlite
-      .prepare("INSERT INTO instance_settings (key, value, updated_at) VALUES (?, ?, ?)")
-      .run("GITHUB_APP_ID", "existing-app-id", Date.now());
+    await sqlRun("INSERT INTO instance_settings (key, value, updated_at) VALUES ($1, $2, $3)", [
+      "GITHUB_APP_ID",
+      "existing-app-id",
+      new Date(),
+    ]);
 
     const rejected = await setupRouter.request("/save", {
       method: "POST",
@@ -241,12 +235,10 @@ describe("first-install database bootstrap", () => {
       error: "GitHub App settings must be managed through the dedicated GitHub App flow.",
     });
     expect(
-      rawSqlite.prepare("SELECT value FROM instance_settings WHERE key = ?").get("GITHUB_APP_ID"),
+      await sqlGet("SELECT value FROM instance_settings WHERE key = $1", ["GITHUB_APP_ID"]),
     ).toEqual({ value: "existing-app-id" });
     expect(
-      rawSqlite
-        .prepare("SELECT value FROM instance_settings WHERE key = ?")
-        .get("ANTHROPIC_API_KEY"),
+      await sqlGet("SELECT value FROM instance_settings WHERE key = $1", ["ANTHROPIC_API_KEY"]),
     ).toBeUndefined();
 
     const allowed = await setupRouter.request("/save", {
@@ -256,37 +248,38 @@ describe("first-install database bootstrap", () => {
     });
 
     expect(allowed.status).toBe(200);
-    const stored = rawSqlite
-      .prepare("SELECT value FROM instance_settings WHERE key = ?")
-      .get("ANTHROPIC_API_KEY") as { value: string };
+    const stored = (await sqlGet("SELECT value FROM instance_settings WHERE key = $1", [
+      "ANTHROPIC_API_KEY",
+    ])) as { value: string };
     expect(stored.value).toMatch(/^v1:/);
     expect(stored.value).not.toContain("allowed-anthropic-key");
   });
 
   it("is idempotent across restarts and preserves first-install data", async () => {
-    const firstRuntime = await loadSetupRuntime();
-    const now = Date.now();
-    firstRuntime.rawSqlite
-      .prepare(
-        `INSERT INTO user
-          (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run("owner-1", "Owner", "owner@example.com", 1, "owner", now, now);
-    firstRuntime.rawSqlite
-      .prepare("INSERT INTO projects (id, name, github_repo_full_name) VALUES (?, ?, ?)")
-      .run("project-1", "First site", "example/first-site");
+    await loadSetupRuntime();
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO "user"
+          (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      ["owner-1", "Owner", "owner@example.com", true, "owner", now, now],
+    );
+    await sqlRun("INSERT INTO projects (id, name, github_repo_full_name) VALUES ($1, $2, $3)", [
+      "project-1",
+      "First site",
+      "example/first-site",
+    ]);
 
-    closeDatabase();
+    // Simulate a restart: close the first pool, then boot the modules again
+    // against the same database.
+    await (await import("../db/index.js")).closeDatabase();
     const secondRuntime = await loadSetupRuntime();
 
-    expect(tableNames(secondRuntime.rawSqlite)).toEqual(EXPECTED_TABLES);
-    expect(secondRuntime.rawSqlite.prepare("SELECT count(*) AS count FROM user").get()).toEqual({
+    expect(await tableNames()).toEqual(EXPECTED_TABLES);
+    expect(await sqlGet(`SELECT count(*)::int AS count FROM "user"`)).toEqual({
       count: 1,
     });
-    expect(secondRuntime.rawSqlite.prepare("SELECT count(*) AS count FROM projects").get()).toEqual(
-      { count: 1 },
-    );
+    expect(await sqlGet("SELECT count(*)::int AS count FROM projects")).toEqual({ count: 1 });
 
     const statusResponse = await secondRuntime.setupRouter.request("/status");
     expect(statusResponse.status).toBe(200);

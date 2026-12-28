@@ -24,7 +24,7 @@ full-volume backup available for rollback.
 
 Quillra separates the control plane from repository code execution. The
 control-plane container owns authentication, authorization, encrypted settings,
-the SQLite database, credential-free Git working copies, agent orchestration,
+the Postgres database connection, credential-free Git working copies, agent orchestration,
 and GitHub operations. It does not run repository-defined shell commands,
 dependency installers, lifecycle scripts, or preview servers.
 

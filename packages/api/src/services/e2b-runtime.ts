@@ -92,9 +92,7 @@ export type E2BProjectSandboxRecord = {
  */
 export interface E2BProjectSandboxStore {
   assertFence(fence: E2BProjectFence): void | Promise<void>;
-  get(
-    projectId: string,
-  ): E2BProjectSandboxRecord | null | Promise<E2BProjectSandboxRecord | null>;
+  get(projectId: string): E2BProjectSandboxRecord | null | Promise<E2BProjectSandboxRecord | null>;
   list(): E2BProjectSandboxRecord[] | Promise<E2BProjectSandboxRecord[]>;
   save(record: E2BProjectSandboxRecord): void | Promise<void>;
   setPreview(
@@ -127,7 +125,7 @@ export class E2BActivePreviewError extends Error {
 }
 
 async function readRuntimeConfig(): Promise<E2BRuntimeConfig> {
-  if (await getInstanceSetting("E2B_ENABLED") !== "true") {
+  if ((await getInstanceSetting("E2B_ENABLED")) !== "true") {
     throw new E2BRuntimeConfigurationError(
       "Secure execution is disabled. Complete the E2B setup before running project code.",
     );
@@ -190,7 +188,10 @@ export class DatabaseE2BProjectSandboxStore implements E2BProjectSandboxStore {
   }
 
   async list(): Promise<E2BProjectSandboxRecord[]> {
-    return db.select(sandboxRecordColumns).from(projectSandboxes).orderBy(projectSandboxes.projectId);
+    return db
+      .select(sandboxRecordColumns)
+      .from(projectSandboxes)
+      .orderBy(projectSandboxes.projectId);
   }
 
   async save(record: E2BProjectSandboxRecord): Promise<void> {
@@ -844,7 +845,7 @@ export class E2BRuntime {
     if (typeof suppliedConfig === "function") {
       this.configProvider = suppliedConfig;
     } else {
-      this.configProvider = async () => suppliedConfig ?? await readRuntimeConfig();
+      this.configProvider = async () => suppliedConfig ?? (await readRuntimeConfig());
     }
     this.gate = dependencies.gate ?? new CredentialGate();
     this.syncLimits = dependencies.syncLimits;

@@ -1,12 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../lib/auth.js";
+import { sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";
 
 const CONTROLLED_ENV_KEYS = [
-  "DATABASE_URL",
   "BETTER_AUTH_SECRET",
   "BETTER_AUTH_URL",
   "QUILLRA_ENCRYPTION_KEY",
@@ -19,12 +16,9 @@ const CONTROLLED_ENV_KEYS = [
 ] as const;
 
 const originalEnv = new Map(CONTROLLED_ENV_KEYS.map((key) => [key, process.env[key]]));
-let tempDirectory: string;
-let openDatabase: typeof import("../db/index.js")["rawSqlite"] | null = null;
 
-beforeEach(() => {
-  tempDirectory = mkdtempSync(path.join(tmpdir(), "quillra-github-connection-route-"));
-  process.env.DATABASE_URL = `file:${path.join(tempDirectory, "cms.sqlite")}`;
+beforeEach(async () => {
+  await useFreshDatabase();
   process.env.BETTER_AUTH_SECRET = "github-connection-route-auth-secret";
   process.env.BETTER_AUTH_URL = "https://quillra.test";
   process.env.QUILLRA_ENCRYPTION_KEY = "c".repeat(64);
@@ -37,8 +31,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  openDatabase?.close();
-  openDatabase = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetModules();
@@ -47,24 +39,18 @@ afterEach(() => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  rmSync(tempDirectory, { recursive: true, force: true });
 });
 
 async function createApp() {
   vi.resetModules();
-  const [{ githubRouter }, { rawSqlite }] = await Promise.all([
-    import("./github.js"),
-    import("../db/index.js"),
-  ]);
-  openDatabase = rawSqlite;
-  const now = Date.now();
-  rawSqlite
-    .prepare(
-      `INSERT INTO user
-        (id, name, email, emailVerified, instance_role, createdAt, updatedAt)
-       VALUES (?, ?, ?, 1, 'member', ?, ?)`,
-    )
-    .run("user-1", "User One", "user@example.com", now, now);
+  const { githubRouter } = await import("./github.js");
+  const now = new Date();
+  await sqlRun(
+    `INSERT INTO "user"
+      (id, name, email, "emailVerified", instance_role, "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, true, 'member', $4, $5)`,
+    ["user-1", "User One", "user@example.com", now, now],
+  );
   const app = new Hono<{
     Variables: {
       user: SessionUser | null;
@@ -81,26 +67,26 @@ async function createApp() {
     await next();
   });
   app.route("/github", githubRouter);
-  return { app, rawSqlite };
+  return { app };
 }
 
 describe("GitHub user connection callback migration", () => {
   it("blocks OAuth with owner-facing instructions when an older App lacks the callback marker", async () => {
-    const { app, rawSqlite } = await createApp();
+    const { app } = await createApp();
 
     const response = await app.request("/github/connect/start?returnTo=/dashboard");
 
     expect(response.status).toBe(409);
     expect(response.headers.get("content-type")).toContain("text/html");
     expect(await response.text()).toContain("https://quillra.test/api/github/connect/callback");
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM github_oauth_states").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM github_oauth_states")).toEqual({
       count: 0,
     });
   });
 
   it("starts PKCE OAuth only when the configured callback matches the public URL", async () => {
     process.env.GITHUB_APP_OAUTH_CALLBACK_URL = "https://quillra.test/api/github/connect/callback";
-    const { app, rawSqlite } = await createApp();
+    const { app } = await createApp();
 
     const response = await app.request("/github/connect/start?returnTo=/dashboard");
 
@@ -112,30 +98,27 @@ describe("GitHub user connection callback migration", () => {
       "https://quillra.test/api/github/connect/callback",
     );
     expect(location.searchParams.get("code_challenge_method")).toBe("S256");
-    expect(rawSqlite.prepare("SELECT count(*) AS count FROM github_oauth_states").get()).toEqual({
+    expect(await sqlGet("SELECT count(*)::int AS count FROM github_oauth_states")).toEqual({
       count: 1,
     });
   });
 });
 
 describe("GitHub repository discovery", () => {
-  async function connectGithubUser(
-    rawSqlite: typeof import("../db/index.js")["rawSqlite"],
-  ): Promise<void> {
+  async function connectGithubUser(): Promise<void> {
     const { encryptSecret } = await import("../services/crypto.js");
-    const now = Date.now();
-    rawSqlite
-      .prepare(
-        `INSERT INTO github_user_connections
-          (user_id, github_user_id, github_login, access_token, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run("user-1", "1", "alice", encryptSecret("user-token"), now, now);
+    const now = new Date();
+    await sqlRun(
+      `INSERT INTO github_user_connections
+        (user_id, github_user_id, github_login, access_token, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      ["user-1", "1", "alice", encryptSecret("user-token"), now, now],
+    );
   }
 
   it("detects Vite through supported GitHub App user-token endpoints", async () => {
-    const { app, rawSqlite } = await createApp();
-    await connectGithubUser(rawSqlite);
+    const { app } = await createApp();
+    await connectGithubUser();
     const fetchMock = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
         expect(init?.headers).toMatchObject({ Authorization: "Bearer user-token" });
@@ -204,8 +187,8 @@ describe("GitHub repository discovery", () => {
   });
 
   it("reports a GitHub outage instead of claiming the user lacks write access", async () => {
-    const { app, rawSqlite } = await createApp();
-    await connectGithubUser(rawSqlite);
+    const { app } = await createApp();
+    await connectGithubUser();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ message: "unavailable" }, { status: 503 })),
@@ -221,8 +204,8 @@ describe("GitHub repository discovery", () => {
   });
 
   it("reports GitHub's HTTP 403 rate limit as a temporary provider error", async () => {
-    const { app, rawSqlite } = await createApp();
-    await connectGithubUser(rawSqlite);
+    const { app } = await createApp();
+    await connectGithubUser();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
