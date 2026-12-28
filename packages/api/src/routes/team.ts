@@ -163,13 +163,13 @@ export const teamRouter = new Hono<{ Variables: Variables }>()
         : `${base}/login?email=${encodeURIComponent(inviteEmail)}`;
 
     // Try to send the email; gracefully fall back to copy-link mode
-    const emailConfigured = isMailerEnabled();
+    const emailConfigured = await isMailerEnabled();
     let emailSent = false;
     let emailError: string | null = null;
     if (emailConfigured) {
       const resolvedBrand = await getProjectBrand(projectId, new URL(c.req.url).host || null);
       const brand = projectBrandForEmail(resolvedBrand, projectId, base);
-      const email = renderInviteEmail({
+      const email = await renderInviteEmail({
         brand,
         inviterName: r.user.name ?? r.user.email ?? null,
         role,
@@ -221,7 +221,7 @@ export const teamRouter = new Hono<{ Variables: Variables }>()
       return c.json({ error: "Signed-in email does not match invite" }, 403);
     }
 
-    const accepted = acceptProjectInviteToken(tokenHash, email, r.user.id);
+    const accepted = await acceptProjectInviteToken(tokenHash, email, r.user.id);
     if (!accepted) return c.json({ error: "Invalid, used, or expired invite" }, 400);
     return c.json(accepted);
   })

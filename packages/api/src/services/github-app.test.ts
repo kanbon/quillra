@@ -175,7 +175,7 @@ describe("repository-scoped GitHub installation tokens", () => {
     await getInstallationToken("1007", "2008", "read");
     const reset = resetGithubAppInstallationTokens(async () => {
       await finalizeGate;
-      clearGithubAppCredentials();
+      await clearGithubAppCredentials();
     });
 
     await vi.waitFor(() =>

@@ -47,15 +47,15 @@ export type RenderOptions = {
   brand?: EmailBrand;
 };
 
-export function renderBrandedEmail(opts: RenderOptions): { html: string; text: string } {
-  const requestedBrand: EmailBrand = opts.brand ?? getInstanceBrand();
+export async function renderBrandedEmail(opts: RenderOptions): Promise<{ html: string; text: string }> {
+  const requestedBrand: EmailBrand = opts.brand ?? await getInstanceBrand();
   const brand = {
     ...requestedBrand,
     accentColor: normalizeBrandAccent(requestedBrand.accentColor),
   };
   return {
-    html: renderHtml(opts, brand),
-    text: renderText(opts, brand),
+    html: await renderHtml(opts, brand),
+    text: await renderText(opts, brand),
   };
 }
 
@@ -84,7 +84,7 @@ function esc(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function renderHtml(opts: RenderOptions, brand: EmailBrand): string {
+async function renderHtml(opts: RenderOptions, brand: EmailBrand): Promise<string> {
   const { title, preheader, body } = opts;
   const accent = normalizeBrandAccent(brand.accentColor);
   const accentText = accessibleTextColor(accent);
@@ -104,7 +104,7 @@ function renderHtml(opts: RenderOptions, brand: EmailBrand): string {
   </tr></table>`;
 
   const bodyInner = renderBodyHtml(body, accent, accentText);
-  const footer = renderFooterHtml();
+  const footer = await renderFooterHtml();
 
   // Outlook 2016+ ignores <style> and flex/grid. Every style is inline.
   // MSO conditional tables force Outlook into a 520px fixed layout and
@@ -261,8 +261,8 @@ function emailSafeLogoUrl(value: string | null | undefined): string | null {
   }
 }
 
-function renderFooterHtml(): string {
-  const org = getOrganizationInfo();
+async function renderFooterHtml(): Promise<string> {
+  const org = await getOrganizationInfo();
   const nameLine = org.company
     ? `${esc(org.company)}${org.operatorName ? ` · ${esc(org.operatorName)}` : ""}`
     : org.operatorName
@@ -293,7 +293,7 @@ function renderFooterHtml(): string {
 
 // ─────────────────────────── Text ───────────────────────────
 
-function renderText(opts: RenderOptions, brand: EmailBrand): string {
+async function renderText(opts: RenderOptions, brand: EmailBrand): Promise<string> {
   const { title, body } = opts;
   const lines: string[] = [];
   lines.push(title);
@@ -314,7 +314,7 @@ function renderText(opts: RenderOptions, brand: EmailBrand): string {
   if (body.table) lines.push(renderTableText(body.table), "");
   if (body.cta) lines.push(`${body.cta.label}: ${body.cta.url}`, "");
   if (body.signature) lines.push(body.signature, "");
-  lines.push(renderFooterText());
+  lines.push(await renderFooterText());
   return lines.join("\n");
 }
 
@@ -342,8 +342,8 @@ function renderTableText(table: NonNullable<EmailBody["table"]>): string {
   return out.join("\n");
 }
 
-function renderFooterText(): string {
-  const org = getOrganizationInfo();
+async function renderFooterText(): Promise<string> {
+  const org = await getOrganizationInfo();
   const parts: string[] = [];
   const nameLine = org.company
     ? `${org.company}${org.operatorName ? ` · ${org.operatorName}` : ""}`

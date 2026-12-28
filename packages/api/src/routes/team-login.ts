@@ -36,7 +36,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { nanoid } from "nanoid";
 import { clientSessions, teamLoginCodes, teamSessions } from "../db/app-schema.js";
 import { user } from "../db/auth-schema.js";
-import { db, rawSqlite } from "../db/index.js";
+import { db } from "../db/index.js";
+import { lockForTransaction } from "../db/locks.js";
 import { invalidateBetterAuthSession } from "../lib/better-auth-session.js";
 import { shouldUseSecureCookies } from "../lib/cookies.js";
 import { emailEquals, normalizeEmail } from "../lib/email.js";
@@ -64,49 +65,58 @@ const SESSION_TTL_DAYS = 30;
 const MAX_CODE_ATTEMPTS = 5;
 const RATE_LIMIT_WINDOW_MS = 15 * 60_000;
 
-function instanceNeedsOwner(): boolean {
-  return (
-    rawSqlite.prepare("SELECT 1 FROM user WHERE instance_role = 'owner' LIMIT 1").get() ===
-    undefined
-  );
+async function instanceNeedsOwner(): Promise<boolean> {
+  const [owner] = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(eq(user.instanceRole, "owner"))
+    .limit(1);
+  return owner === undefined;
 }
 
 /**
- * Claim the first owner in one SQLite statement. The NOT EXISTS predicate is
- * evaluated in the same write statement as the insert, so two simultaneous
- * OTP verifications cannot both observe an empty table and create owners.
+ * Claim the first owner. Every claimant takes the same transaction lock
+ * before it looks for an existing owner, so two simultaneous OTP
+ * verifications cannot both observe an ownerless instance and create owners.
  */
-function claimFirstOwner(email: string): string | null {
-  const ownerName = getOrganizationInfo().operatorName?.trim() || email.split("@")[0] || email;
-  const now = Date.now();
-  const candidate = rawSqlite
-    .prepare("SELECT id FROM user WHERE lower(email) = ? LIMIT 1")
-    .get(email) as { id: string } | undefined;
-  if (candidate) {
-    const promoted = rawSqlite
-      .prepare(
-        `UPDATE user
-         SET name = ?, instance_role = 'owner', updatedAt = ?
-         WHERE id = ?
-           AND NOT EXISTS (SELECT 1 FROM user WHERE instance_role = 'owner')`,
-      )
-      .run(ownerName, now, candidate.id);
-    if (promoted.changes === 1) return candidate.id;
-  }
+async function claimFirstOwner(email: string): Promise<string | null> {
+  const ownerName =
+    (await getOrganizationInfo()).operatorName?.trim() || email.split("@")[0] || email;
+  return db.transaction(async (transaction) => {
+    await lockForTransaction(transaction, "first-owner");
+    const [owner] = await transaction
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.instanceRole, "owner"))
+      .limit(1);
+    if (owner) return null;
 
-  const id = nanoid();
-  const result = rawSqlite
-    .prepare(
-      `INSERT INTO user (
-         id, name, email, emailVerified, image, instance_role, language,
-         monthly_usage_reports_enabled, createdAt, updatedAt
-       )
-       SELECT ?, ?, ?, 1, NULL, 'owner', NULL, 0, ?, ?
-       WHERE NOT EXISTS (SELECT 1 FROM user WHERE instance_role = 'owner')
-         AND NOT EXISTS (SELECT 1 FROM user WHERE lower(email) = ?)`,
-    )
-    .run(id, ownerName, email, now, now, email);
-  return result.changes === 1 ? id : null;
+    const now = new Date();
+    const [candidate] = await transaction
+      .select({ id: user.id })
+      .from(user)
+      .where(emailEquals(user.email, email))
+      .limit(1);
+    if (candidate) {
+      await transaction
+        .update(user)
+        .set({ name: ownerName, instanceRole: "owner", updatedAt: now })
+        .where(eq(user.id, candidate.id));
+      return candidate.id;
+    }
+
+    const id = nanoid();
+    await transaction.insert(user).values({
+      id,
+      name: ownerName,
+      email,
+      emailVerified: true,
+      instanceRole: "owner",
+      createdAt: now,
+      updatedAt: now,
+    });
+    return id;
+  });
 }
 
 export const teamLoginRouter = new Hono()
@@ -144,11 +154,11 @@ export const teamLoginRouter = new Hono()
     const hasRole = Boolean(existing?.instanceRole);
 
     const pendingInstanceInvite = await findValidPendingInstanceInvite(email);
-    const hasProjectInvite = hasValidPendingTeamProjectInvite(email);
+    const hasProjectInvite = await hasValidPendingTeamProjectInvite(email);
 
-    const needsOwner = instanceNeedsOwner();
+    const needsOwner = await instanceNeedsOwner();
     const eligible = needsOwner || hasRole || Boolean(pendingInstanceInvite) || hasProjectInvite;
-    const deliveryAvailable = isMailerEnabled();
+    const deliveryAvailable = await isMailerEnabled();
     const hasServerAccess =
       verifyServerAccessSession(getCookie(c, SERVER_ACCESS_COOKIE)) ||
       verifyServerAccessToken(body?.accessToken);
@@ -204,9 +214,9 @@ export const teamLoginRouter = new Hono()
       return c.json({ ok: true, devCode: code });
     }
 
-    const org = getOrganizationInfo();
-    const brand = getInstanceBrand(new URL(c.req.url).host || null);
-    const emailBody = renderLoginCodeEmail({
+    const org = await getOrganizationInfo();
+    const brand = await getInstanceBrand(new URL(c.req.url).host || null);
+    const emailBody = await renderLoginCodeEmail({
       brand,
       code,
       expiresInMinutes: CODE_TTL_MINUTES,
@@ -260,7 +270,7 @@ export const teamLoginRouter = new Hono()
     }
 
     if (
-      instanceNeedsOwner() &&
+      await instanceNeedsOwner() &&
       !verifyServerAccessSession(getCookie(c, SERVER_ACCESS_COOKIE)) &&
       !verifyServerAccessToken(body?.accessToken)
     ) {
@@ -295,16 +305,16 @@ export const teamLoginRouter = new Hono()
     // Burn the code exactly once before creating a user or session. A second
     // request racing with this one sees zero affected rows and cannot redeem
     // the same code into another session.
-    const consumed = rawSqlite
-      .prepare("DELETE FROM team_login_codes WHERE id = ? AND code_hash = ?")
-      .run(row.id, row.codeHash);
-    if (consumed.changes !== 1) return c.json({ error: "Invalid code" }, 400);
+    const consumed = await db
+      .delete(teamLoginCodes)
+      .where(and(eq(teamLoginCodes.id, row.id), eq(teamLoginCodes.codeHash, row.codeHash)));
+    if (consumed.rowCount !== 1) return c.json({ error: "Invalid code" }, 400);
 
-    if (instanceNeedsOwner()) {
+    if (await instanceNeedsOwner()) {
       // Fresh-install bootstrap. Promote the matching logical user even when
       // a legacy database already labelled it "member"; exactly one
       // concurrent claimant can win the atomic owner predicate.
-      const ownerId = claimFirstOwner(email);
+      const ownerId = await claimFirstOwner(email);
       if (!ownerId) {
         return c.json(
           { error: "The owner account was already created. Ask the owner for an invite." },
@@ -316,7 +326,7 @@ export const teamLoginRouter = new Hono()
     // Re-check authorization after consuming the OTP. Revoked or expired
     // invites cannot be redeemed with a code issued while they were valid.
     // User promotion, memberships, and invite consumption happen together.
-    const acceptedUserId = acceptTeamLoginInvites(email);
+    const acceptedUserId = await acceptTeamLoginInvites(email);
     if (!acceptedUserId) {
       return c.json(
         { error: "The invite is no longer active. Ask an owner for a new invite." },

@@ -22,20 +22,14 @@
  *
  * Storage: 32 random bytes, base64-encoded, written to
  * `<data-dir>/.boot-secret` with mode 0600. The data directory is
- * derived from `DATABASE_URL` (default `./data/cms.sqlite`). The file
- * is gitignored along with the rest of `data/`.
+ * `QUILLRA_DATA_DIR` (default `./data`). The file is gitignored along
+ * with the rest of `data/`.
  */
 
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-
-function resolveDataDir(): string {
-  const rawUrl = process.env.DATABASE_URL ?? "file:./data/cms.sqlite";
-  const filePath = rawUrl.startsWith("file:") ? rawUrl.slice("file:".length) : rawUrl;
-  const absolute = path.isAbsolute(filePath) ? filePath : path.resolve(process.cwd(), filePath);
-  return path.dirname(absolute);
-}
+import { resolveDataDirectory } from "./data-directory.js";
 
 function readOrGenerate(filePath: string): { secret: string; generated: boolean } {
   if (existsSync(filePath)) {
@@ -49,7 +43,7 @@ function readOrGenerate(filePath: string): { secret: string; generated: boolean 
 }
 
 if (!process.env.BETTER_AUTH_SECRET?.trim()) {
-  const dataDir = resolveDataDir();
+  const dataDir = resolveDataDirectory();
   const secretPath = path.join(dataDir, ".boot-secret");
   try {
     const { secret, generated } = readOrGenerate(secretPath);

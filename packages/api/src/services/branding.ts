@@ -75,21 +75,21 @@ export function normalizeBrandAccent(value: string | null | undefined): string {
   return candidate && HEX_COLOR.test(candidate) ? candidate.toUpperCase() : QUILLRA_DEFAULT_ACCENT;
 }
 
-export function getInstanceBrand(referer: string | null = null): Brand {
-  const instanceName = getInstanceSetting("INSTANCE_NAME")?.trim() || QUILLRA_DEFAULT_NAME;
-  const instanceLogo = getInstanceSetting("INSTANCE_LOGO_URL")?.trim() || null;
-  const instanceAccent = normalizeBrandAccent(getInstanceSetting("INSTANCE_ACCENT_COLOR"));
+export async function getInstanceBrand(referer: string | null = null): Promise<Brand> {
+  const instanceName = (await getInstanceSetting("INSTANCE_NAME"))?.trim() || QUILLRA_DEFAULT_NAME;
+  const instanceLogo = (await getInstanceSetting("INSTANCE_LOGO_URL"))?.trim() || null;
+  const instanceAccent = normalizeBrandAccent(await getInstanceSetting("INSTANCE_ACCENT_COLOR"));
   return {
     displayName: instanceName,
     logoUrl: instanceLogo,
     accentColor: instanceAccent,
     tagline: null,
-    poweredBy: poweredByLink(referer),
+    poweredBy: await poweredByLink(referer),
   };
 }
 
-function poweredByLink(referer: string | null): Brand["poweredBy"] {
-  const setting = getInstanceSetting("INSTANCE_POWERED_BY")?.trim().toLowerCase();
+async function poweredByLink(referer: string | null): Promise<Brand["poweredBy"]> {
+  const setting = (await getInstanceSetting("INSTANCE_POWERED_BY"))?.trim().toLowerCase();
   if (setting === "off") return null;
   const params = new URLSearchParams();
   if (referer) params.set("ref", referer);
@@ -120,7 +120,7 @@ export async function getProjectBrandContext(
   referer: string | null = null,
 ): Promise<ProjectBrandContext> {
   const [project] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
-  const inst = getInstanceBrand(referer);
+  const inst = await getInstanceBrand(referer);
   if (!project) {
     return {
       brand: inst,
@@ -178,7 +178,7 @@ export async function getGroupBrand(
     .where(eq(projectGroups.slug, groupSlug))
     .limit(1);
   if (!group) return null;
-  const inst = getInstanceBrand(referer);
+  const inst = await getInstanceBrand(referer);
   const brand: Brand = {
     displayName: group.brandDisplayName?.trim() || group.name || inst.displayName,
     logoUrl: group.brandLogoUrl?.trim() || inst.logoUrl || null,

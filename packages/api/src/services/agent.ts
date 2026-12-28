@@ -17,6 +17,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { resolveDataDirectory } from "../lib/data-directory.js";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { ProjectRole } from "../db/app-schema.js";
 import { buildAgentDiagnosticsMcpServer } from "./agent-diagnostics-tools.js";
@@ -77,17 +78,14 @@ export type ProjectAgentParams = {
 };
 
 /**
- * Keep resumable Claude transcripts beside Quillra's SQLite database. That
+ * Keep resumable Claude transcripts in Quillra's data directory. That
  * directory is already required to live on the persistent API data volume in
  * production, unlike the container user's HOME. The fixed instance-level
  * directory deliberately contains no project/user identifiers or credentials;
  * Claude namespaces individual sessions below it.
  */
 function ensureClaudeConfigDirectory(): string {
-  const rawUrl = process.env.DATABASE_URL ?? "file:./data/cms.sqlite";
-  const filePath = rawUrl.startsWith("file:") ? rawUrl.slice("file:".length) : rawUrl;
-  const databasePath = path.isAbsolute(filePath) ? filePath : path.resolve(process.cwd(), filePath);
-  const configDirectory = path.join(path.dirname(databasePath), "claude-agent");
+  const configDirectory = path.join(resolveDataDirectory(), "claude-agent");
   fs.mkdirSync(configDirectory, { recursive: true, mode: 0o700 });
   fs.chmodSync(configDirectory, 0o700);
   return configDirectory;
@@ -116,7 +114,7 @@ async function* runRegisteredProjectAgent(
   params: ProjectAgentParams,
   abortController: AbortController,
 ): AsyncGenerator<Record<string, unknown>> {
-  const apiKey = getInstanceSetting("ANTHROPIC_API_KEY");
+  const apiKey = await getInstanceSetting("ANTHROPIC_API_KEY");
   if (!apiKey) {
     yield { type: "error", message: "Quillra is not configured yet, finish the setup wizard." };
     return;

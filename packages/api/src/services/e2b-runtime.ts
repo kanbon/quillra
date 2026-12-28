@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { rawSqlite } from "../db/index.js";
+import { and, eq } from "drizzle-orm";
+import { projectSandboxes, projects } from "../db/app-schema.js";
+import { db } from "../db/index.js";
 import {
   type E2BAdapter,
   type E2BCommandResult,
@@ -84,17 +86,23 @@ export type E2BProjectSandboxRecord = {
   previewPort: number | null;
 };
 
+/**
+ * Persistence for sandbox allocations. The database-backed store is
+ * asynchronous; in-memory stores used by tests may answer synchronously.
+ */
 export interface E2BProjectSandboxStore {
   assertFence(fence: E2BProjectFence): void | Promise<void>;
-  get(projectId: string): E2BProjectSandboxRecord | null;
-  list(): E2BProjectSandboxRecord[];
-  save(record: E2BProjectSandboxRecord): void;
+  get(
+    projectId: string,
+  ): E2BProjectSandboxRecord | null | Promise<E2BProjectSandboxRecord | null>;
+  list(): E2BProjectSandboxRecord[] | Promise<E2BProjectSandboxRecord[]>;
+  save(record: E2BProjectSandboxRecord): void | Promise<void>;
   setPreview(
     projectId: string,
     sandboxId: string,
     preview: { pid: number; port: number } | null,
-  ): void;
-  delete(projectId: string, sandboxId?: string): void;
+  ): void | Promise<void>;
+  delete(projectId: string, sandboxId?: string): void | Promise<void>;
 }
 
 export class E2BRuntimeConfigurationError extends Error {
@@ -118,25 +126,25 @@ export class E2BActivePreviewError extends Error {
   }
 }
 
-function readRuntimeConfig(): E2BRuntimeConfig {
-  if (getInstanceSetting("E2B_ENABLED") !== "true") {
+async function readRuntimeConfig(): Promise<E2BRuntimeConfig> {
+  if (await getInstanceSetting("E2B_ENABLED") !== "true") {
     throw new E2BRuntimeConfigurationError(
       "Secure execution is disabled. Complete the E2B setup before running project code.",
     );
   }
-  const apiKey = getInstanceSetting("E2B_API_KEY")?.trim();
+  const apiKey = (await getInstanceSetting("E2B_API_KEY"))?.trim();
   if (!apiKey) {
     throw new E2BRuntimeConfigurationError(
       "Secure execution is enabled but E2B_API_KEY is missing.",
     );
   }
-  const verifiedAt = getInstanceSetting("E2B_VERIFIED_AT")?.trim();
+  const verifiedAt = (await getInstanceSetting("E2B_VERIFIED_AT"))?.trim();
   if (!verifiedAt || Number.isNaN(Date.parse(verifiedAt))) {
     throw new E2BRuntimeConfigurationError(
       "Secure execution has not passed the E2B live verification.",
     );
   }
-  const templateId = getInstanceSetting("E2B_TEMPLATE_ID")?.trim() || DEFAULT_TEMPLATE_ID;
+  const templateId = (await getInstanceSetting("E2B_TEMPLATE_ID"))?.trim() || DEFAULT_TEMPLATE_ID;
   if (
     Buffer.byteLength(templateId, "utf8") > 200 ||
     !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(templateId)
@@ -151,122 +159,86 @@ function readRuntimeConfig(): E2BRuntimeConfig {
   };
 }
 
-export class SqliteE2BProjectSandboxStore implements E2BProjectSandboxStore {
-  assertFence(fence: E2BProjectFence): void {
-    const row = rawSqlite
-      .prepare("SELECT github_binding_generation FROM projects WHERE id = ?")
-      .get(fence.projectId) as { github_binding_generation: number } | undefined;
-    if (!row || row.github_binding_generation !== fence.githubBindingGeneration) {
+const sandboxRecordColumns = {
+  projectId: projectSandboxes.projectId,
+  sandboxId: projectSandboxes.sandboxId,
+  githubBindingGeneration: projectSandboxes.githubBindingGeneration,
+  templateId: projectSandboxes.templateId,
+  previewPid: projectSandboxes.previewPid,
+  previewPort: projectSandboxes.previewPort,
+};
+
+export class DatabaseE2BProjectSandboxStore implements E2BProjectSandboxStore {
+  async assertFence(fence: E2BProjectFence): Promise<void> {
+    const [row] = await db
+      .select({ githubBindingGeneration: projects.githubBindingGeneration })
+      .from(projects)
+      .where(eq(projects.id, fence.projectId))
+      .limit(1);
+    if (!row || row.githubBindingGeneration !== fence.githubBindingGeneration) {
       throw new E2BProjectFenceError();
     }
   }
 
-  get(projectId: string): E2BProjectSandboxRecord | null {
-    const row = rawSqlite
-      .prepare(
-        `SELECT project_id, sandbox_id, github_binding_generation, template_id,
-                preview_pid, preview_port
-           FROM project_sandboxes
-          WHERE project_id = ?`,
-      )
-      .get(projectId) as
-      | {
-          project_id: string;
-          sandbox_id: string;
-          github_binding_generation: number;
-          template_id: string;
-          preview_pid: number | null;
-          preview_port: number | null;
-        }
-      | undefined;
-    return row
-      ? {
-          projectId: row.project_id,
-          sandboxId: row.sandbox_id,
-          githubBindingGeneration: row.github_binding_generation,
-          templateId: row.template_id,
-          previewPid: row.preview_pid,
-          previewPort: row.preview_port,
-        }
-      : null;
+  async get(projectId: string): Promise<E2BProjectSandboxRecord | null> {
+    const [row] = await db
+      .select(sandboxRecordColumns)
+      .from(projectSandboxes)
+      .where(eq(projectSandboxes.projectId, projectId))
+      .limit(1);
+    return row ?? null;
   }
 
-  list(): E2BProjectSandboxRecord[] {
-    return (
-      rawSqlite
-        .prepare(
-          `SELECT project_id, sandbox_id, github_binding_generation, template_id,
-                  preview_pid, preview_port
-             FROM project_sandboxes
-            ORDER BY project_id`,
-        )
-        .all() as Array<{
-        project_id: string;
-        sandbox_id: string;
-        github_binding_generation: number;
-        template_id: string;
-        preview_pid: number | null;
-        preview_port: number | null;
-      }>
-    ).map((row) => ({
-      projectId: row.project_id,
-      sandboxId: row.sandbox_id,
-      githubBindingGeneration: row.github_binding_generation,
-      templateId: row.template_id,
-      previewPid: row.preview_pid,
-      previewPort: row.preview_port,
-    }));
+  async list(): Promise<E2BProjectSandboxRecord[]> {
+    return db.select(sandboxRecordColumns).from(projectSandboxes).orderBy(projectSandboxes.projectId);
   }
 
-  save(record: E2BProjectSandboxRecord): void {
-    rawSqlite
-      .prepare(
-        `INSERT INTO project_sandboxes (
-           project_id, sandbox_id, github_binding_generation, template_id,
-           preview_pid, preview_port, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(project_id) DO UPDATE SET
-           sandbox_id = excluded.sandbox_id,
-           github_binding_generation = excluded.github_binding_generation,
-           template_id = excluded.template_id,
-           preview_pid = excluded.preview_pid,
-           preview_port = excluded.preview_port,
-           updated_at = excluded.updated_at`,
-      )
-      .run(
-        record.projectId,
-        record.sandboxId,
-        record.githubBindingGeneration,
-        record.templateId,
-        record.previewPid,
-        record.previewPort,
-        Date.now(),
-        Date.now(),
-      );
+  async save(record: E2BProjectSandboxRecord): Promise<void> {
+    const now = new Date();
+    await db
+      .insert(projectSandboxes)
+      .values({ ...record, createdAt: now, updatedAt: now })
+      .onConflictDoUpdate({
+        target: projectSandboxes.projectId,
+        set: {
+          sandboxId: record.sandboxId,
+          githubBindingGeneration: record.githubBindingGeneration,
+          templateId: record.templateId,
+          previewPid: record.previewPid,
+          previewPort: record.previewPort,
+          updatedAt: now,
+        },
+      });
   }
 
-  setPreview(
+  async setPreview(
     projectId: string,
     sandboxId: string,
     preview: { pid: number; port: number } | null,
-  ): void {
-    rawSqlite
-      .prepare(
-        `UPDATE project_sandboxes
-            SET preview_pid = ?, preview_port = ?, updated_at = ?
-          WHERE project_id = ? AND sandbox_id = ?`,
-      )
-      .run(preview?.pid ?? null, preview?.port ?? null, Date.now(), projectId, sandboxId);
+  ): Promise<void> {
+    await db
+      .update(projectSandboxes)
+      .set({
+        previewPid: preview?.pid ?? null,
+        previewPort: preview?.port ?? null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(eq(projectSandboxes.projectId, projectId), eq(projectSandboxes.sandboxId, sandboxId)),
+      );
   }
 
-  delete(projectId: string, sandboxId?: string): void {
-    if (sandboxId) {
-      rawSqlite
-        .prepare("DELETE FROM project_sandboxes WHERE project_id = ? AND sandbox_id = ?")
-        .run(projectId, sandboxId);
-      return;
-    }
-    rawSqlite.prepare("DELETE FROM project_sandboxes WHERE project_id = ?").run(projectId);
+  async delete(projectId: string, sandboxId?: string): Promise<void> {
+    await db
+      .delete(projectSandboxes)
+      .where(
+        sandboxId
+          ? and(
+              eq(projectSandboxes.projectId, projectId),
+              eq(projectSandboxes.sandboxId, sandboxId),
+            )
+          : eq(projectSandboxes.projectId, projectId),
+      );
   }
 }
 
@@ -802,7 +774,7 @@ async function waitForProcess(
 type RuntimeDependencies = {
   adapter?: E2BAdapter;
   store?: E2BProjectSandboxStore;
-  config?: E2BRuntimeConfig | (() => E2BRuntimeConfig);
+  config?: E2BRuntimeConfig | (() => E2BRuntimeConfig | Promise<E2BRuntimeConfig>);
   gate?: CredentialGate;
   syncLimits?: E2BSyncLimits;
 };
@@ -847,7 +819,7 @@ function sandboxHandleCacheTtlMs(config: E2BRuntimeConfig): number {
 export class E2BRuntime {
   private readonly adapter: E2BAdapter;
   private readonly store: E2BProjectSandboxStore;
-  private readonly configProvider: () => E2BRuntimeConfig;
+  private readonly configProvider: () => E2BRuntimeConfig | Promise<E2BRuntimeConfig>;
   private readonly gate: CredentialGate;
   private readonly syncLimits?: E2BSyncLimits;
   private readonly projectTails = new Map<string, Promise<unknown>>();
@@ -867,12 +839,12 @@ export class E2BRuntime {
 
   constructor(dependencies: RuntimeDependencies = {}) {
     this.adapter = dependencies.adapter ?? new E2BSdkAdapter();
-    this.store = dependencies.store ?? new SqliteE2BProjectSandboxStore();
+    this.store = dependencies.store ?? new DatabaseE2BProjectSandboxStore();
     const suppliedConfig = dependencies.config;
     if (typeof suppliedConfig === "function") {
       this.configProvider = suppliedConfig;
     } else {
-      this.configProvider = () => suppliedConfig ?? readRuntimeConfig();
+      this.configProvider = async () => suppliedConfig ?? await readRuntimeConfig();
     }
     this.gate = dependencies.gate ?? new CredentialGate();
     this.syncLimits = dependencies.syncLimits;
@@ -1084,7 +1056,7 @@ export class E2BRuntime {
         // public port is rebound.
         await sandbox.quiesceProjectProcesses(signal);
         if (record.previewPid !== null) {
-          this.store.setPreview(fence.projectId, sandbox.sandboxId, null);
+          await this.store.setPreview(fence.projectId, sandbox.sandboxId, null);
         }
 
         // Preview has its own copy and dependency tree. It can never be synced
@@ -1148,7 +1120,7 @@ export class E2BRuntime {
         await this.quarantinePreviewFailure(record, sandbox);
         throw error;
       }
-      this.store.setPreview(fence.projectId, sandbox.sandboxId, {
+      await this.store.setPreview(fence.projectId, sandbox.sandboxId, {
         pid: process.pid,
         port: options.port,
       });
@@ -1183,7 +1155,7 @@ export class E2BRuntime {
           ) {
             return;
           }
-          const exited = this.store.get(fence.projectId);
+          const exited = await this.store.get(fence.projectId);
           if (exited?.sandboxId === sandbox.sandboxId && exited.previewPid === process.pid) {
             // Revoke the traffic token route before user callbacks or remote
             // cleanup can block.
@@ -1221,14 +1193,14 @@ export class E2BRuntime {
             await this.runProjectOperation(fence, async () => {
               if (this.previewLaunches.get(fence.projectId)?.token !== launchToken) return;
               this.previewLaunches.delete(fence.projectId);
-              const current = this.store.get(fence.projectId);
+              const current = await this.store.get(fence.projectId);
               if (current?.sandboxId !== sandbox.sandboxId || current.previewPid !== process.pid) {
                 return;
               }
               try {
                 await sandbox.quiesceProjectProcesses();
                 await sandbox.stopPreviewRelay();
-                this.store.setPreview(fence.projectId, sandbox.sandboxId, null);
+                await this.store.setPreview(fence.projectId, sandbox.sandboxId, null);
               } catch (error) {
                 logPreviewLifecycle("error", "cleanup-failed", {
                   projectId: fence.projectId,
@@ -1276,12 +1248,12 @@ export class E2BRuntime {
       // still current. An obsolete caller must never suppress cleanup for the
       // project's active preview.
       this.previewLaunches.delete(fence.projectId);
-      const record = this.store.get(fence.projectId);
+      const record = await this.store.get(fence.projectId);
       if (!record) return;
       // Revocation is synchronous and must precede any provider call: a failed
       // reconnect can itself block while attempting cleanup.
       unregisterPreviewUpstream(record.projectId);
-      const config = this.configProvider();
+      const config = await this.configProvider();
       let sandbox: E2BSandboxHandle;
       try {
         const cached = this.getCachedSandboxHandle(record, config);
@@ -1301,18 +1273,18 @@ export class E2BRuntime {
       } catch (error) {
         if (this.adapter.isNotFound(error)) {
           this.forgetSandboxHandle(record.projectId, record);
-          this.store.delete(record.projectId, record.sandboxId);
+          await this.store.delete(record.projectId, record.sandboxId);
           return;
         }
         if (error instanceof E2BTrustedEnvironmentError) {
           this.forgetSandboxHandle(record.projectId, record);
           if (error.cleanupStatus === "confirmed") {
-            this.store.delete(record.projectId, record.sandboxId);
+            await this.store.delete(record.projectId, record.sandboxId);
             return;
           }
           // The adapter could not confirm that its failed bootstrap sandbox is
           // gone. Retain the record so a later cleanup can retry it.
-          this.store.setPreview(record.projectId, record.sandboxId, null);
+          await this.store.setPreview(record.projectId, record.sandboxId, null);
           throw error;
         }
         throw error;
@@ -1338,7 +1310,7 @@ export class E2BRuntime {
           "failed",
         );
       }
-      this.store.setPreview(record.projectId, record.sandboxId, null);
+      await this.store.setPreview(record.projectId, record.sandboxId, null);
     });
   }
 
@@ -1372,7 +1344,7 @@ export class E2BRuntime {
       await this.store.assertFence(fence);
       // Keep the same fence boundary as the persistent sandbox mutation.
       this.previewLaunches.delete(fence.projectId);
-      const record = this.store.get(fence.projectId);
+      const record = await this.store.get(fence.projectId);
       if (!record) {
         this.forgetSandboxHandle(fence.projectId, {
           githubBindingGeneration: fence.githubBindingGeneration,
@@ -1381,7 +1353,7 @@ export class E2BRuntime {
       }
       this.forgetSandboxHandle(record.projectId, record);
       unregisterPreviewUpstream(record.projectId);
-      const config = this.configProvider();
+      const config = await this.configProvider();
       try {
         await this.adapter.destroy(record.sandboxId, {
           apiKey: config.apiKey,
@@ -1391,7 +1363,7 @@ export class E2BRuntime {
       } catch (error) {
         if (!this.adapter.isNotFound(error)) throw error;
       }
-      this.store.delete(record.projectId, record.sandboxId);
+      await this.store.delete(record.projectId, record.sandboxId);
     });
   }
 
@@ -1401,9 +1373,9 @@ export class E2BRuntime {
     signal?: AbortSignal;
   }): Promise<void> {
     this.sandboxHandles.clear();
-    const records = this.store.list();
+    const records = await this.store.list();
     if (records.length === 0) return;
-    const apiKey = options.apiKey?.trim() || getInstanceSetting("E2B_API_KEY")?.trim();
+    const apiKey = options.apiKey?.trim() || (await getInstanceSetting("E2B_API_KEY"))?.trim();
     if (!apiKey) {
       throw new E2BRuntimeConfigurationError(
         "Cannot destroy active E2B sandboxes without the previous API key.",
@@ -1419,10 +1391,10 @@ export class E2BRuntime {
           requestTimeoutMs: REQUEST_TIMEOUT_MS,
           signal: options.signal,
         });
-        this.store.delete(record.projectId, record.sandboxId);
+        await this.store.delete(record.projectId, record.sandboxId);
       } catch (error) {
         if (this.adapter.isNotFound(error)) {
-          this.store.delete(record.projectId, record.sandboxId);
+          await this.store.delete(record.projectId, record.sandboxId);
         } else {
           failures.push(
             error instanceof Error ? error : new Error("Unknown E2B sandbox cleanup failure."),
@@ -1555,8 +1527,8 @@ export class E2BRuntime {
     signal?: AbortSignal,
   ): Promise<{ sandbox: E2BSandboxHandle; record: E2BProjectSandboxRecord }> {
     await this.store.assertFence(fence);
-    const config = this.configProvider();
-    let record = this.store.get(fence.projectId);
+    const config = await this.configProvider();
+    let record = await this.store.get(fence.projectId);
 
     if (
       record &&
@@ -1574,7 +1546,7 @@ export class E2BRuntime {
       } catch (error) {
         if (!this.adapter.isNotFound(error)) throw error;
       }
-      this.store.delete(record.projectId, record.sandboxId);
+      await this.store.delete(record.projectId, record.sandboxId);
       record = null;
     }
 
@@ -1600,23 +1572,23 @@ export class E2BRuntime {
         if (error instanceof E2BTrustedEnvironmentError) {
           this.forgetSandboxHandle(record.projectId, record);
           if (error.cleanupStatus === "confirmed") {
-            this.store.delete(record.projectId, record.sandboxId);
+            await this.store.delete(record.projectId, record.sandboxId);
             if (signal?.aborted) throw abortReason(signal);
           } else {
             // A failed cleanup is materially different from a confirmed
             // provider "not found". Keep the identifier for a later retry.
-            this.store.setPreview(record.projectId, record.sandboxId, null);
+            await this.store.setPreview(record.projectId, record.sandboxId, null);
           }
           throw error;
         }
         if (!this.adapter.isNotFound(error)) throw error;
         this.forgetSandboxHandle(record.projectId, record);
-        this.store.delete(record.projectId, record.sandboxId);
+        await this.store.delete(record.projectId, record.sandboxId);
       }
     }
 
     let provisionalRecord: E2BProjectSandboxRecord | undefined;
-    const rememberCreatedSandbox = (sandboxId: string) => {
+    const rememberCreatedSandbox = async (sandboxId: string) => {
       provisionalRecord = {
         projectId: fence.projectId,
         sandboxId,
@@ -1627,7 +1599,7 @@ export class E2BRuntime {
       };
       // Persist before trusted bootstrap. A process crash or failed provider
       // cleanup must never turn a persistent sandbox into an untracked orphan.
-      this.store.save(provisionalRecord);
+      await this.store.save(provisionalRecord);
     };
 
     let sandbox: E2BSandboxHandle;
@@ -1646,11 +1618,11 @@ export class E2BRuntime {
       if (error instanceof E2BTrustedEnvironmentError) {
         const sandboxId = provisionalRecord?.sandboxId ?? error.sandboxId;
         if (sandboxId && error.cleanupStatus === "confirmed") {
-          this.store.delete(fence.projectId, sandboxId);
+          await this.store.delete(fence.projectId, sandboxId);
         } else if (sandboxId) {
           // Keep the provisional row so credential rotation or the next
           // project operation can retry removal with the same provider ID.
-          this.store.setPreview(fence.projectId, sandboxId, null);
+          await this.store.setPreview(fence.projectId, sandboxId, null);
         }
         if (error.cleanupStatus === "confirmed" && signal?.aborted) {
           throw abortReason(signal);
@@ -1673,14 +1645,14 @@ export class E2BRuntime {
       try {
         await sandbox.kill();
         cleanupStatus = "confirmed";
-        this.store.delete(createdRecord.projectId, createdRecord.sandboxId);
+        await this.store.delete(createdRecord.projectId, createdRecord.sandboxId);
       } catch {
         cleanupStatus = "failed";
         // The handle's id is the only identifier known to address the sandbox
         // that could not be killed. Replace the provisional callback value so
         // a later credential rotation can retry provider cleanup.
-        this.store.delete(createdRecord.projectId, createdRecord.sandboxId);
-        this.store.save({
+        await this.store.delete(createdRecord.projectId, createdRecord.sandboxId);
+        await this.store.save({
           ...createdRecord,
           sandboxId: sandbox.sandboxId,
           previewPid: null,
@@ -1696,16 +1668,16 @@ export class E2BRuntime {
     try {
       await this.store.assertFence(fence);
       await this.ensureRemoteRoots(sandbox, signal);
-      this.store.save(createdRecord);
+      await this.store.save(createdRecord);
       this.rememberSandboxHandle(createdRecord, config, sandbox);
       return { sandbox, record: createdRecord };
     } catch (error) {
       this.forgetSandboxHandle(createdRecord.projectId, createdRecord);
       try {
         await sandbox.kill();
-        this.store.delete(createdRecord.projectId, createdRecord.sandboxId);
+        await this.store.delete(createdRecord.projectId, createdRecord.sandboxId);
       } catch {
-        this.store.setPreview(createdRecord.projectId, createdRecord.sandboxId, null);
+        await this.store.setPreview(createdRecord.projectId, createdRecord.sandboxId, null);
       }
       throw error;
     }
@@ -1718,7 +1690,7 @@ export class E2BRuntime {
 
   private async assertNoActivePreview(fence: E2BProjectFence): Promise<void> {
     await this.store.assertFence(fence);
-    const record = this.store.get(fence.projectId);
+    const record = await this.store.get(fence.projectId);
     if (record && (record.previewPid !== null || record.previewPort !== null)) {
       throw new E2BActivePreviewError();
     }
@@ -1733,7 +1705,7 @@ export class E2BRuntime {
     try {
       await sandbox.quiesceProjectProcesses();
       await sandbox.stopPreviewRelay();
-      this.store.setPreview(record.projectId, record.sandboxId, null);
+      await this.store.setPreview(record.projectId, record.sandboxId, null);
       record.previewPid = null;
       record.previewPort = null;
     } catch {
@@ -1765,7 +1737,7 @@ export class E2BRuntime {
     } catch (error) {
       await this.throwContainedFailure(record, sandbox, "relay-stop", error);
     }
-    this.store.setPreview(record.projectId, record.sandboxId, null);
+    await this.store.setPreview(record.projectId, record.sandboxId, null);
     record.previewPid = null;
     record.previewPort = null;
   }
@@ -1809,12 +1781,12 @@ export class E2BRuntime {
     unregisterPreviewUpstream(record.projectId);
     try {
       await sandbox.kill();
-      this.store.delete(record.projectId, record.sandboxId);
+      await this.store.delete(record.projectId, record.sandboxId);
       return "confirmed";
     } catch {
       // Disable routing immediately, but retain the sandbox id so cleanup can
       // be retried rather than losing track of a potentially live sandbox.
-      this.store.setPreview(record.projectId, record.sandboxId, null);
+      await this.store.setPreview(record.projectId, record.sandboxId, null);
       return "failed";
     }
   }

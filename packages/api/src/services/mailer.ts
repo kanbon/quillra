@@ -36,14 +36,14 @@ export type SendResult =
 
 type Backend = "none" | "resend" | "smtp";
 
-function getBackend(): Backend {
-  const raw = (getInstanceSetting("EMAIL_PROVIDER") ?? "none").trim().toLowerCase();
+async function getBackend(): Promise<Backend> {
+  const raw = (await getInstanceSetting("EMAIL_PROVIDER") ?? "none").trim().toLowerCase();
   if (raw === "resend" || raw === "smtp" || raw === "none") return raw;
   return "none";
 }
 
-function getFrom(): string {
-  return getInstanceSetting("EMAIL_FROM") || "Quillra <noreply@localhost>";
+async function getFrom(): Promise<string> {
+  return await getInstanceSetting("EMAIL_FROM") || "Quillra <noreply@localhost>";
 }
 
 function asArray(to: string | string[]): string[] {
@@ -51,20 +51,20 @@ function asArray(to: string | string[]): string[] {
 }
 
 /** True if email sending is configured and ready to use */
-export function isMailerEnabled(): boolean {
-  const backend = getBackend();
+export async function isMailerEnabled(): Promise<boolean> {
+  const backend = await getBackend();
   if (backend === "none") return false;
-  if (backend === "resend") return Boolean(getInstanceSetting("RESEND_API_KEY"));
-  if (backend === "smtp") return Boolean(getInstanceSetting("SMTP_HOST"));
+  if (backend === "resend") return Boolean(await getInstanceSetting("RESEND_API_KEY"));
+  if (backend === "smtp") return Boolean(await getInstanceSetting("SMTP_HOST"));
   return false;
 }
 
 async function sendViaResend(msg: MailMessage): Promise<SendResult> {
-  const apiKey = getInstanceSetting("RESEND_API_KEY");
+  const apiKey = await getInstanceSetting("RESEND_API_KEY");
   if (!apiKey) return { sent: false, backend: "resend", reason: "RESEND_API_KEY not set" };
 
   const body: Record<string, unknown> = {
-    from: getFrom(),
+    from: await getFrom(),
     to: asArray(msg.to),
     subject: msg.subject,
   };
@@ -105,13 +105,13 @@ async function sendViaResend(msg: MailMessage): Promise<SendResult> {
 let smtpTransport: Transporter | null = null;
 let smtpTransportKey = "";
 
-function getSmtpTransport(): Transporter | null {
-  const host = getInstanceSetting("SMTP_HOST");
+async function getSmtpTransport(): Promise<Transporter | null> {
+  const host = await getInstanceSetting("SMTP_HOST");
   if (!host) return null;
-  const port = Number(getInstanceSetting("SMTP_PORT") ?? "587");
-  const user = getInstanceSetting("SMTP_USER");
-  const password = getInstanceSetting("SMTP_PASSWORD");
-  const secure = (getInstanceSetting("SMTP_SECURE") ?? "").toLowerCase() === "true";
+  const port = Number(await getInstanceSetting("SMTP_PORT") ?? "587");
+  const user = await getInstanceSetting("SMTP_USER");
+  const password = await getInstanceSetting("SMTP_PASSWORD");
+  const secure = (await getInstanceSetting("SMTP_SECURE") ?? "").toLowerCase() === "true";
 
   const key = `${host}|${port}|${user ?? ""}|${password ? "yes" : "no"}|${secure}`;
   if (smtpTransport && smtpTransportKey === key) return smtpTransport;
@@ -128,10 +128,10 @@ function getSmtpTransport(): Transporter | null {
 
 async function sendViaSmtp(msg: MailMessage): Promise<SendResult> {
   try {
-    const transport = getSmtpTransport();
+    const transport = await getSmtpTransport();
     if (!transport) return { sent: false, backend: "smtp", reason: "SMTP_HOST not set" };
     const info = await transport.sendMail({
-      from: getFrom(),
+      from: await getFrom(),
       to: asArray(msg.to),
       subject: msg.subject,
       text: msg.text,
@@ -153,7 +153,7 @@ async function sendViaSmtp(msg: MailMessage): Promise<SendResult> {
  * configured. This keeps the rest of the app email-optional.
  */
 export async function sendEmail(msg: MailMessage): Promise<SendResult> {
-  const backend = getBackend();
+  const backend = await getBackend();
   if (backend === "none") {
     return { sent: false, backend, reason: "EMAIL_PROVIDER=none (sending disabled)" };
   }

@@ -222,8 +222,8 @@ describe("E2B setup configuration", () => {
       apiKey,
       templateId: "quillra-secure",
     });
-    expect(settings.getInstanceSetting("E2B_API_KEY")).toBe(apiKey);
-    expect(settings.getInstanceSetting("E2B_ENABLED")).toBe("true");
+    expect(await settings.getInstanceSetting("E2B_API_KEY")).toBe(apiKey);
+    expect(await settings.getInstanceSetting("E2B_ENABLED")).toBe("true");
     const stored = rawSqlite
       .prepare("SELECT value FROM instance_settings WHERE key = ?")
       .get("E2B_API_KEY") as { value: string };
@@ -244,9 +244,9 @@ describe("E2B setup configuration", () => {
     });
     const cookie = unlock.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
 
-    expect(settings.getInstanceSetting("E2B_API_KEY")).toBe(apiKey);
-    expect(settings.getInstanceSetting("E2B_ENABLED")).toBeUndefined();
-    expect(settings.getSetupStatus().missing).toContain("E2B");
+    expect(await settings.getInstanceSetting("E2B_API_KEY")).toBe(apiKey);
+    expect(await settings.getInstanceSetting("E2B_ENABLED")).toBeUndefined();
+    expect((await settings.getSetupStatus()).missing).toContain("E2B");
 
     const response = await setupRouter.request("/e2b", {
       method: "POST",
@@ -257,8 +257,8 @@ describe("E2B setup configuration", () => {
     const responseText = await response.text();
     expect(responseText).not.toContain(apiKey);
     expect(e2bMocks.verify).toHaveBeenCalledWith({ apiKey, templateId: "base" });
-    expect(settings.getInstanceSetting("E2B_ENABLED")).toBe("true");
-    expect(settings.getSetupStatus().missing).not.toContain("E2B");
+    expect(await settings.getInstanceSetting("E2B_ENABLED")).toBe("true");
+    expect((await settings.getSetupStatus()).missing).not.toContain("E2B");
   });
 
   it("rejects generic E2B writes before applying any other setup value", async () => {
@@ -282,8 +282,8 @@ describe("E2B setup configuration", () => {
     });
 
     expect(response.status).toBe(400);
-    expect(settings.getInstanceSetting("E2B_API_KEY")).toBeUndefined();
-    expect(settings.getInstanceSetting("INSTANCE_NAME")).toBeUndefined();
+    expect(await settings.getInstanceSetting("E2B_API_KEY")).toBeUndefined();
+    expect(await settings.getInstanceSetting("INSTANCE_NAME")).toBeUndefined();
     expect(e2bMocks.verify).not.toHaveBeenCalled();
   });
 });
@@ -293,7 +293,7 @@ describe("E2B owner settings", () => {
     const { adminRouter, rawSqlite, settings } = await loadRuntime();
     insertUser(rawSqlite, "owner-1", "owner");
     insertUser(rawSqlite, "member-1", "member");
-    settings.setInstanceSettingsAtomically([
+    await settings.setInstanceSettingsAtomically([
       { key: "E2B_API_KEY", value: "e2b_status_secret" },
       { key: "E2B_ENABLED", value: "true" },
       { key: "E2B_TEMPLATE_ID", value: "base" },
@@ -329,7 +329,7 @@ describe("E2B owner settings", () => {
   it("keeps the previous configuration when verification or cleanup fails", async () => {
     const { adminRouter, rawSqlite, settings } = await loadRuntime();
     insertUser(rawSqlite, "owner-1", "owner");
-    settings.setInstanceSettingsAtomically([
+    await settings.setInstanceSettingsAtomically([
       { key: "E2B_API_KEY", value: "e2b_previous_secret" },
       { key: "E2B_ENABLED", value: "true" },
       { key: "E2B_TEMPLATE_ID", value: "previous-template" },
@@ -350,8 +350,8 @@ describe("E2B owner settings", () => {
     });
     expect(verificationFailure.status).toBe(502);
     expect(await verificationFailure.text()).not.toContain(replacementKey);
-    expect(settings.getInstanceSetting("E2B_API_KEY")).toBe("e2b_previous_secret");
-    expect(settings.getInstanceSetting("E2B_TEMPLATE_ID")).toBe("previous-template");
+    expect(await settings.getInstanceSetting("E2B_API_KEY")).toBe("e2b_previous_secret");
+    expect(await settings.getInstanceSetting("E2B_TEMPLATE_ID")).toBe("previous-template");
     expect(e2bMocks.rotate).not.toHaveBeenCalled();
 
     e2bMocks.verify.mockResolvedValueOnce(e2bMocks.successfulReport());
@@ -363,14 +363,14 @@ describe("E2B owner settings", () => {
     });
     expect(cleanupFailure.status).toBe(502);
     expect(await cleanupFailure.text()).not.toContain(replacementKey);
-    expect(settings.getInstanceSetting("E2B_API_KEY")).toBe("e2b_previous_secret");
-    expect(settings.getInstanceSetting("E2B_TEMPLATE_ID")).toBe("previous-template");
+    expect(await settings.getInstanceSetting("E2B_API_KEY")).toBe("e2b_previous_secret");
+    expect(await settings.getInstanceSetting("E2B_TEMPLATE_ID")).toBe("previous-template");
   });
 
   it("replaces and resets credentials only inside the runtime rotation hook", async () => {
     const { adminRouter, rawSqlite, settings } = await loadRuntime();
     insertUser(rawSqlite, "owner-1", "owner");
-    settings.setInstanceSettingsAtomically([
+    await settings.setInstanceSettingsAtomically([
       { key: "E2B_API_KEY", value: "e2b_old_secret" },
       { key: "E2B_ENABLED", value: "true" },
       { key: "E2B_TEMPLATE_ID", value: "old-template" },
@@ -393,8 +393,8 @@ describe("E2B owner settings", () => {
       oldApiKey: "e2b_old_secret",
       commit: expect.any(Function),
     });
-    expect(settings.getInstanceSetting("E2B_API_KEY")).toBe(replacementKey);
-    expect(settings.getInstanceSetting("E2B_TEMPLATE_ID")).toBe("new-template");
+    expect(await settings.getInstanceSetting("E2B_API_KEY")).toBe(replacementKey);
+    expect(await settings.getInstanceSetting("E2B_TEMPLATE_ID")).toBe("new-template");
 
     const reset = await owner.request("/e2b", { method: "DELETE" });
     expect(reset.status).toBe(200);
@@ -403,9 +403,9 @@ describe("E2B owner settings", () => {
       oldApiKey: replacementKey,
       commit: expect.any(Function),
     });
-    expect(settings.getInstanceSetting("E2B_ENABLED")).toBe("false");
-    expect(settings.getInstanceSetting("E2B_API_KEY")).toBeUndefined();
-    expect(settings.getInstanceSetting("E2B_TEMPLATE_ID")).toBeUndefined();
+    expect(await settings.getInstanceSetting("E2B_ENABLED")).toBe("false");
+    expect(await settings.getInstanceSetting("E2B_API_KEY")).toBeUndefined();
+    expect(await settings.getInstanceSetting("E2B_TEMPLATE_ID")).toBeUndefined();
   });
 
   it("disables an environment-managed key without claiming to delete it", async () => {
@@ -413,7 +413,7 @@ describe("E2B owner settings", () => {
     process.env.E2B_API_KEY = apiKey;
     const { adminRouter, rawSqlite, settings } = await loadRuntime();
     insertUser(rawSqlite, "owner-1", "owner");
-    settings.setInstanceSettingsAtomically([
+    await settings.setInstanceSettingsAtomically([
       { key: "E2B_ENABLED", value: "true" },
       { key: "E2B_VERIFIED_AT", value: "2026-07-01T00:00:00.000Z" },
     ]);
@@ -438,8 +438,8 @@ describe("E2B owner settings", () => {
       oldApiKey: apiKey,
       commit: expect.any(Function),
     });
-    expect(settings.getInstanceSetting("E2B_API_KEY")).toBe(apiKey);
-    expect(settings.getInstanceSetting("E2B_ENABLED")).toBe("false");
-    expect(settings.getSetupStatus().missing).toContain("E2B");
+    expect(await settings.getInstanceSetting("E2B_API_KEY")).toBe(apiKey);
+    expect(await settings.getInstanceSetting("E2B_ENABLED")).toBe("false");
+    expect((await settings.getSetupStatus()).missing).toContain("E2B");
   });
 });

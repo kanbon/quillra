@@ -173,11 +173,11 @@ describe("instance invites", () => {
          VALUES (?, ?, ?, 1, 'owner', ?, ?)`,
       )
       .run("owner-1", "Avery Owner", "owner@example.com", now, now);
-    setInstanceSetting("EMAIL_PROVIDER", "resend");
-    setInstanceSetting("RESEND_API_KEY", "re_instance_invite_test");
-    setInstanceSetting("INSTANCE_NAME", "Atelier North");
-    setInstanceSetting("INSTANCE_LOGO_URL", "https://assets.example.test/atelier-north.png");
-    setInstanceSetting("INSTANCE_ACCENT_COLOR", "#1f6f5b");
+    await setInstanceSetting("EMAIL_PROVIDER", "resend");
+    await setInstanceSetting("RESEND_API_KEY", "re_instance_invite_test");
+    await setInstanceSetting("INSTANCE_NAME", "Atelier North");
+    await setInstanceSetting("INSTANCE_LOGO_URL", "https://assets.example.test/atelier-north.png");
+    await setInstanceSetting("INSTANCE_ACCENT_COLOR", "#1f6f5b");
 
     const send = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       Response.json({ id: "instance-invite-email-1" }),

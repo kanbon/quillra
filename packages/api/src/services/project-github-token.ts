@@ -75,7 +75,7 @@ export async function resolveProjectGitToken(
   projectId: string,
   contents: GithubContentsPermission,
 ): Promise<{ token: string; fullName: string }> {
-  if (!isGithubAppConfigured()) {
+  if (!await isGithubAppConfigured()) {
     throw new Error("Quillra GitHub App is not configured.");
   }
   const [project] = await db

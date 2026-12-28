@@ -6,5 +6,6 @@ export default defineConfig({
     environment: "node",
     globals: false,
     passWithNoTests: false,
+    setupFiles: ["./src/test-support/setup.ts"],
   },
 });

@@ -195,12 +195,12 @@ async function maybeNotifyThresholdCrossing(ctx: {
   role: ProjectRole;
   preRunSpend: number;
 }): Promise<void> {
-  const limits = getEffectiveLimits(ctx.userId, ctx.role);
-  const spend = getMonthToDateSpend(ctx.userId);
+  const limits = await getEffectiveLimits(ctx.userId, ctx.role);
+  const spend = await getMonthToDateSpend(ctx.userId);
   const month = currentMonthYmd();
   const monthLabel = monthLabelFromYmd(month);
   const ownerEmail = await getOwnerEmail();
-  const to = getAlertRecipientEmail(ownerEmail);
+  const to = await getAlertRecipientEmail(ownerEmail);
   if (!to) return;
 
   const scopeDescription = (source: typeof limits.warnSource): string => {
@@ -596,9 +596,9 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
         const serializedAttachments = attachments.length > 0 ? JSON.stringify(attachments) : null;
         // Accepting a turn is one atomic boundary: a crash cannot leave a
         // compatibility message without its durable event (or vice versa).
-        db.transaction((transaction) => {
+        await db.transaction(async (transaction) => {
           if (conversationCreated) {
-            transaction
+            await transaction
               .insert(conversations)
               .values({
                 id: activeConversationId,
@@ -607,10 +607,9 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
                 title: acceptedContent.slice(0, 100),
                 createdAt: acceptedAt,
                 updatedAt: acceptedAt,
-              })
-              .run();
+              });
           }
-          transaction
+          await transaction
             .insert(messages)
             .values({
               projectId,
@@ -620,9 +619,8 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
               content: acceptedContent,
               attachments: serializedAttachments,
               createdAt: acceptedAt,
-            })
-            .run();
-          transaction
+            });
+          await transaction
             .insert(chatEvents)
             .values({
               eventId: userEventId,
@@ -634,13 +632,11 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
               content: acceptedContent,
               payload: serializedAttachments ? JSON.stringify({ attachments }) : null,
               createdAt: acceptedAt,
-            })
-            .run();
-          transaction
+            });
+          await transaction
             .update(conversations)
             .set({ updatedAt: acceptedAt })
-            .where(eq(conversations.id, activeConversationId))
-            .run();
+            .where(eq(conversations.id, activeConversationId));
         });
         turnSequence = 1;
         if (conversationCreated) {
@@ -987,10 +983,8 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
                         outputTokens: usage.outputTokens,
                         cacheReadTokens: usage.cacheReadTokens,
                         cacheCreationTokens: usage.cacheCreationTokens,
-                        // Drizzle's sqlite driver wants strings for
-                        // REAL/TEXT, so we store cost as a text-encoded
-                        // number; queries cast with CAST(cost_usd AS REAL)
-                        // when aggregating.
+                        // Cost is stored as a text-encoded number; queries
+                        // cast it to double precision when aggregating.
                         costUsd: String(usage.totalCostUsd),
                         numTurns: usage.numTurns,
                         modelUsageJson: JSON.stringify(usage.modelUsage),
@@ -1226,7 +1220,7 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
             .update(projects)
             .set({ migrationTarget: null, updatedAt: new Date() })
             .where(eq(projects.id, projectId));
-          if (migrationUpdate.changes !== 1) {
+          if (migrationUpdate.rowCount !== 1) {
             throw new Error("Migration completion could not be persisted.");
           }
         }

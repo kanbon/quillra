@@ -35,7 +35,7 @@ const secureAuthCookies = shouldUseSecureCookies();
 
 export const auth = betterAuth({
   database: drizzleAdapter(db, {
-    provider: "sqlite",
+    provider: "pg",
     schema,
     camelCase: true,
   }),
@@ -59,7 +59,7 @@ export const auth = betterAuth({
   },
   account: {
     // Better Auth's own social-login tokens are not used for repository
-    // access, but they are still credentials and must not sit in SQLite as
+    // access, but they are still credentials and must not sit in the database as
     // plaintext.
     encryptOAuthTokens: true,
   },

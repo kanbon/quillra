@@ -44,8 +44,8 @@ afterAll(() => {
 });
 
 describe("branded invitation email", () => {
-  it("keeps the branded invitation semantics aligned in HTML and plain text", () => {
-    const result = renderInviteEmail({
+  it("keeps the branded invitation semantics aligned in HTML and plain text", async () => {
+    const result = await renderInviteEmail({
       brand,
       inviterName: "Mina",
       role: "client",
@@ -67,8 +67,8 @@ describe("branded invitation email", () => {
   it.each([
     "https://assets.example.test/logo.svg?size=2&theme=night",
     "http://localhost:4173/logo.png",
-  ])("renders an email-safe %s logo", (logoUrl) => {
-    const { html } = renderInviteEmail({
+  ])("renders an email-safe %s logo", async (logoUrl) => {
+    const { html } = await renderInviteEmail({
       brand: { ...brand, logoUrl },
       role: "editor",
       acceptUrl: "https://app.example.test/invite",
@@ -80,8 +80,8 @@ describe("branded invitation email", () => {
   it.each([
     ["data:image/png;base64,PHNjcmlwdD4=", "data:image/png"],
     ["javascript:alert(document.domain)", "javascript:"],
-  ])("falls back to a monogram for an unsafe %s logo", (logoUrl, unsafePrefix) => {
-    const { html } = renderInviteEmail({
+  ])("falls back to a monogram for an unsafe %s logo", async (logoUrl, unsafePrefix) => {
+    const { html } = await renderInviteEmail({
       brand: { ...brand, displayName: "Atlas", logoUrl },
       role: "editor",
       acceptUrl: "https://app.example.test/invite",
@@ -91,8 +91,8 @@ describe("branded invitation email", () => {
     expect(html).toContain(">A</td>");
   });
 
-  it("escapes untrusted brand, tagline, and link values in HTML", () => {
-    const { html, text } = renderInviteEmail({
+  it("escapes untrusted brand, tagline, and link values in HTML", async () => {
+    const { html, text } = await renderInviteEmail({
       brand: {
         ...brand,
         displayName: `<script>alert('brand')</script> & Co.`,
@@ -117,16 +117,16 @@ describe("branded invitation email", () => {
     expect(text).toContain(`https://app.example.test/invite?next=<admin>&label="open"`);
   });
 
-  it("uses accessible button text for both light and dark brand accents", () => {
+  it("uses accessible button text for both light and dark brand accents", async () => {
     expect(accessibleTextColor("#FFF36B")).toBe("#171717");
     expect(accessibleTextColor("#102040")).toBe("#ffffff");
 
-    const light = renderInviteEmail({
+    const light = await renderInviteEmail({
       brand: { ...brand, accentColor: "#FFF36B" },
       role: "editor",
       acceptUrl: "https://app.example.test/invite/light",
     });
-    const dark = renderInviteEmail({
+    const dark = await renderInviteEmail({
       brand: { ...brand, accentColor: "#102040" },
       role: "editor",
       acceptUrl: "https://app.example.test/invite/dark",
@@ -136,8 +136,8 @@ describe("branded invitation email", () => {
     expect(dark.html).toContain("color:#ffffff;background:#102040");
   });
 
-  it("falls back to the Quillra accent when the configured color is invalid", () => {
-    const { html } = renderInviteEmail({
+  it("falls back to the Quillra accent when the configured color is invalid", async () => {
+    const { html } = await renderInviteEmail({
       brand: { ...brand, accentColor: "url(javascript:alert(1))" },
       role: "editor",
       acceptUrl: "https://app.example.test/invite",
@@ -150,8 +150,8 @@ describe("branded invitation email", () => {
 });
 
 describe("branded login-code email", () => {
-  it("renders the project brand, code, and expiry consistently", () => {
-    const result = renderLoginCodeEmail({
+  it("renders the project brand, code, and expiry consistently", async () => {
+    const result = await renderLoginCodeEmail({
       brand,
       code: "482 917",
       expiresInMinutes: 15,

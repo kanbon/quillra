@@ -8,19 +8,19 @@ import { type EmailBrand, type RenderOptions, renderBrandedEmail } from "./email
 
 type RenderedEmail = ReturnType<typeof renderBrandedEmail>;
 
-export function renderInviteEmail(opts: {
+export async function renderInviteEmail(opts: {
   brand: EmailBrand;
   inviterName?: string | null;
   role: string;
   acceptUrl: string;
-}): RenderedEmail {
+}): Promise<RenderedEmail> {
   const inviter = opts.inviterName?.trim() || "Someone";
   const action =
     opts.role === "client"
       ? "Review and edit content in a focused workspace made for clients."
       : "Join the workspace and collaborate with the team.";
 
-  return renderBrandedEmail({
+  return await renderBrandedEmail({
     title: `You're invited to ${opts.brand.displayName}`,
     preheader: `${inviter} invited you to ${opts.brand.displayName}.`,
     brand: opts.brand,
@@ -39,11 +39,11 @@ export function renderInviteEmail(opts: {
   });
 }
 
-export function renderLoginCodeEmail(opts: {
+export async function renderLoginCodeEmail(opts: {
   brand: EmailBrand;
   code: string;
   expiresInMinutes: number;
-}): RenderedEmail {
+}): Promise<RenderedEmail> {
   const renderOptions: RenderOptions = {
     title: `Your sign-in code for ${opts.brand.displayName}`,
     preheader: `Your ${opts.brand.displayName} sign-in code is ${opts.code}.`,
@@ -55,5 +55,5 @@ export function renderLoginCodeEmail(opts: {
       signature: `This code expires in ${opts.expiresInMinutes} minutes. If you didn't request it, you can ignore this email.`,
     },
   };
-  return renderBrandedEmail(renderOptions);
+  return await renderBrandedEmail(renderOptions);
 }

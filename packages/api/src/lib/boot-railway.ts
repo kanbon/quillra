@@ -1,4 +1,5 @@
 import path from "node:path";
+import { resolveDataDirectory } from "./data-directory.js";
 
 export const RAILWAY_DATA_MOUNT_PATH = "/app/packages/api/data";
 
@@ -64,12 +65,6 @@ function mergeTrustedOrigin(environment: RuntimeEnvironment, publicOrigin: strin
   environment.TRUSTED_ORIGINS = [...origins].join(",");
 }
 
-function resolveDatabasePath(environment: RuntimeEnvironment, cwd: string): string {
-  const raw = environment.DATABASE_URL?.trim() || "file:./data/cms.sqlite";
-  const filePath = raw.startsWith("file:") ? raw.slice("file:".length) : raw;
-  return path.resolve(cwd, filePath);
-}
-
 function resolveWorkspacePath(environment: RuntimeEnvironment, cwd: string): string {
   return path.resolve(environment.WORKSPACE_DIR?.trim() || path.join(cwd, "data", "workspaces"));
 }
@@ -97,10 +92,17 @@ function validatePersistentPaths(environment: RuntimeEnvironment, cwd: string): 
     );
   }
 
-  const databasePath = resolveDatabasePath(environment, cwd);
-  if (databasePath === mountPath || !isInside(mountPath, databasePath)) {
+  const databaseUrl = environment.DATABASE_URL?.trim();
+  if (!databaseUrl || !/^postgres(ql)?:\/\//i.test(databaseUrl)) {
     throw new Error(
-      `[railway] DATABASE_URL resolves outside the persistent volume: ${databasePath}`,
+      "[railway] DATABASE_URL must reference a Postgres service, for example ${{Postgres.DATABASE_URL}}",
+    );
+  }
+
+  const dataDirectory = resolveDataDirectory(environment, cwd);
+  if (!isInside(mountPath, dataDirectory)) {
+    throw new Error(
+      `[railway] QUILLRA_DATA_DIR resolves outside the persistent volume: ${dataDirectory}`,
     );
   }
 

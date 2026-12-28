@@ -1,5 +1,14 @@
-import { relations, sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { relations } from "drizzle-orm";
+import {
+  bigint,
+  doublePrecision,
+  index,
+  integer,
+  pgTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import { timestampMs } from "./columns.js";
 import { user } from "./auth-schema.js";
 
 export const projectRoleValues = ["admin", "editor", "client"] as const;
@@ -16,7 +25,7 @@ export type ProjectRole = (typeof projectRoleValues)[number];
  * subdomain or proxy in front. Slugs are lowercase letters, digits, and
  * hyphens; uniqueness enforced at the DB level.
  */
-export const projectGroups = sqliteTable("project_groups", {
+export const projectGroups = pgTable("project_groups", {
   id: text("id").primaryKey(),
   /** Display name shown to clients (e.g. "Acme Studio"). */
   name: text("name").notNull(),
@@ -28,16 +37,16 @@ export const projectGroups = sqliteTable("project_groups", {
   brandDisplayName: text("brand_display_name"),
   /** Optional one-line tagline shown under the brand on the portal page. */
   brandTagline: text("brand_tagline"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  createdAt: timestampMs("created_at")
+    .defaultNow()
     .notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  updatedAt: timestampMs("updated_at")
+    .defaultNow()
     .$onUpdate(() => new Date())
     .notNull(),
 });
 
-export const projects = sqliteTable("projects", {
+export const projects = pgTable("projects", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   githubRepoFullName: text("github_repo_full_name").notNull(),
@@ -78,11 +87,11 @@ export const projects = sqliteTable("projects", {
    * migration agent unrestricted project-workspace permissions.
    */
   migrationTarget: text("migration_target"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  createdAt: timestampMs("created_at")
+    .defaultNow()
     .notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  updatedAt: timestampMs("updated_at")
+    .defaultNow()
     .$onUpdate(() => new Date())
     .notNull(),
 });
@@ -93,7 +102,7 @@ export const projects = sqliteTable("projects", {
  * Binding generations prevent an old repository sandbox from surviving a
  * repository rebind.
  */
-export const projectSandboxes = sqliteTable("project_sandboxes", {
+export const projectSandboxes = pgTable("project_sandboxes", {
   projectId: text("project_id")
     .primaryKey()
     .references(() => projects.id, { onDelete: "cascade" }),
@@ -102,11 +111,11 @@ export const projectSandboxes = sqliteTable("project_sandboxes", {
   templateId: text("template_id").notNull(),
   previewPid: integer("preview_pid"),
   previewPort: integer("preview_port"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  createdAt: timestampMs("created_at")
+    .defaultNow()
     .notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  updatedAt: timestampMs("updated_at")
+    .defaultNow()
     .$onUpdate(() => new Date())
     .notNull(),
 });
@@ -115,7 +124,7 @@ export const projectSandboxes = sqliteTable("project_sandboxes", {
  * One-time, user-bound GitHub App OAuth handshakes. Only a hash of the state
  * value is persisted; the PKCE verifier is encrypted at rest.
  */
-export const githubOauthStates = sqliteTable(
+export const githubOauthStates = pgTable(
   "github_oauth_states",
   {
     stateHash: text("state_hash").primaryKey(),
@@ -124,9 +133,9 @@ export const githubOauthStates = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     codeVerifier: text("code_verifier").notNull(),
     returnTo: text("return_to").notNull().default("/"),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    expiresAt: timestampMs("expires_at").notNull(),
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [index("github_oauth_states_user_idx").on(table.userId)],
@@ -137,7 +146,7 @@ export const githubOauthStates = sqliteTable(
  * repository discovery and access verification. Clone/push always uses a
  * separately minted, repository-scoped installation token.
  */
-export const githubUserConnections = sqliteTable("github_user_connections", {
+export const githubUserConnections = pgTable("github_user_connections", {
   userId: text("user_id")
     .primaryKey()
     .references(() => user.id, { onDelete: "cascade" }),
@@ -145,45 +154,45 @@ export const githubUserConnections = sqliteTable("github_user_connections", {
   githubLogin: text("github_login").notNull(),
   accessToken: text("access_token").notNull(),
   refreshToken: text("refresh_token"),
-  accessTokenExpiresAt: integer("access_token_expires_at", { mode: "timestamp_ms" }),
-  refreshTokenExpiresAt: integer("refresh_token_expires_at", { mode: "timestamp_ms" }),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  accessTokenExpiresAt: timestampMs("access_token_expires_at"),
+  refreshTokenExpiresAt: timestampMs("refresh_token_expires_at"),
+  createdAt: timestampMs("created_at")
+    .defaultNow()
     .notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  updatedAt: timestampMs("updated_at")
+    .defaultNow()
     .$onUpdate(() => new Date())
     .notNull(),
 });
 
 /** Custom session for client-role users authenticated via email code (no GitHub) */
-export const clientSessions = sqliteTable(
+export const clientSessions = pgTable(
   "client_sessions",
   {
     id: text("id").primaryKey(),
     userId: text("user_id").notNull(),
     projectId: text("project_id").notNull(),
     token: text("token").notNull().unique(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    expiresAt: timestampMs("expires_at").notNull(),
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [index("client_sessions_token_idx").on(table.token)],
 );
 
 /** One-time email codes used by the branded client login flow */
-export const clientLoginCodes = sqliteTable(
+export const clientLoginCodes = pgTable(
   "client_login_codes",
   {
     id: text("id").primaryKey(),
     projectId: text("project_id").notNull(),
     email: text("email").notNull(),
     codeHash: text("code_hash").notNull(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: timestampMs("expires_at").notNull(),
     attempts: integer("attempts").default(0).notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [
@@ -197,37 +206,37 @@ export const clientLoginCodes = sqliteTable(
  * are NOT project-scoped: a team member can access every project they're
  * a member of via projectMembers, identical to a Better Auth session.
  */
-export const teamSessions = sqliteTable(
+export const teamSessions = pgTable(
   "team_sessions",
   {
     id: text("id").primaryKey(),
     userId: text("user_id").notNull(),
     token: text("token").notNull().unique(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    expiresAt: timestampMs("expires_at").notNull(),
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [index("team_sessions_token_idx").on(table.token)],
 );
 
 /** One-time email codes used by the team email-code login flow */
-export const teamLoginCodes = sqliteTable(
+export const teamLoginCodes = pgTable(
   "team_login_codes",
   {
     id: text("id").primaryKey(),
     email: text("email").notNull(),
     codeHash: text("code_hash").notNull(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: timestampMs("expires_at").notNull(),
     attempts: integer("attempts").default(0).notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [uniqueIndex("team_login_codes_email_unique").on(table.email)],
 );
 
-export const projectMembers = sqliteTable(
+export const projectMembers = pgTable(
   "project_members",
   {
     id: text("id").primaryKey(),
@@ -239,8 +248,8 @@ export const projectMembers = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     role: text("role").notNull().$type<ProjectRole>(),
     invitedByUserId: text("invited_by_user_id"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [
@@ -249,7 +258,7 @@ export const projectMembers = sqliteTable(
   ],
 );
 
-export const projectInvites = sqliteTable("project_invites", {
+export const projectInvites = pgTable("project_invites", {
   id: text("id").primaryKey(),
   projectId: text("project_id")
     .notNull()
@@ -259,22 +268,22 @@ export const projectInvites = sqliteTable("project_invites", {
   role: text("role").notNull().$type<ProjectRole>(),
   tokenHash: text("token_hash").notNull(),
   invitedByUserId: text("invited_by_user_id").notNull(),
-  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-  acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }),
+  expiresAt: timestampMs("expires_at").notNull(),
+  acceptedAt: timestampMs("accepted_at"),
 });
 
-export const instanceInvites = sqliteTable("instance_invites", {
+export const instanceInvites = pgTable("instance_invites", {
   id: text("id").primaryKey(),
   email: text("email").notNull(),
   tokenHash: text("token_hash").notNull(),
   invitedByUserId: text("invited_by_user_id")
     .notNull()
     .references(() => user.id, { onDelete: "cascade" }),
-  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-  acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }),
+  expiresAt: timestampMs("expires_at").notNull(),
+  acceptedAt: timestampMs("accepted_at"),
 });
 
-export const conversations = sqliteTable(
+export const conversations = pgTable(
   "conversations",
   {
     id: text("id").primaryKey(),
@@ -289,11 +298,11 @@ export const conversations = sqliteTable(
     createdByUserId: text("created_by_user_id"),
     title: text("title"),
     agentSessionId: text("agent_session_id"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    updatedAt: timestampMs("updated_at")
+      .defaultNow()
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -307,7 +316,7 @@ export const conversations = sqliteTable(
  * stores the SDK's per-model detail as a JSON blob so we don't need a
  * separate table for the (model, run) cross-product.
  */
-export const agentRuns = sqliteTable(
+export const agentRuns = pgTable(
   "agent_runs",
   {
     id: text("id").primaryKey(),
@@ -327,8 +336,8 @@ export const agentRuns = sqliteTable(
      *  modelUsage map gave us verbatim. Read with json_each() for
      *  per-model aggregation without a second table. */
     modelUsageJson: text("model_usage_json"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [
@@ -348,15 +357,15 @@ export const agentRuns = sqliteTable(
  * NULL on either column means "inherit", a row can exist just to set
  * `warn_usd` and leave `hard_usd` to fall back to a less specific scope.
  */
-export const usageLimits = sqliteTable(
+export const usageLimits = pgTable(
   "usage_limits",
   {
     scope: text("scope").notNull().$type<"global" | "role" | "user">(),
     target: text("target").notNull().default(""),
-    warnUsd: integer("warn_usd", { mode: "number" }),
-    hardUsd: integer("hard_usd", { mode: "number" }),
-    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    warnUsd: doublePrecision("warn_usd"),
+    hardUsd: doublePrecision("hard_usd"),
+    updatedAt: timestampMs("updated_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [uniqueIndex("usage_limits_scope_target_unique").on(table.scope, table.target)],
@@ -368,15 +377,15 @@ export const usageLimits = sqliteTable(
  * month_ymd, kind) tuple is unique: one row per "client user Alice
  * crossed the warn threshold in 2026-03".
  */
-export const usageAlertsSent = sqliteTable(
+export const usageAlertsSent = pgTable(
   "usage_alerts_sent",
   {
     scope: text("scope").notNull(),
     target: text("target").notNull().default(""),
     monthYmd: text("month_ymd").notNull(),
     kind: text("kind").notNull().$type<"warn" | "hard">(),
-    sentAt: integer("sent_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    sentAt: timestampMs("sent_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [
@@ -394,13 +403,13 @@ export const usageAlertsSent = sqliteTable(
  * scheduler has successfully emailed. Prevents duplicates across the
  * daily tick and boot-time catch-up.
  */
-export const usageReportsSent = sqliteTable(
+export const usageReportsSent = pgTable(
   "usage_reports_sent",
   {
     userId: text("user_id").notNull(),
     monthYmd: text("month_ymd").notNull(),
-    sentAt: integer("sent_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    sentAt: timestampMs("sent_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [uniqueIndex("usage_reports_sent_user_month_unique").on(table.userId, table.monthYmd)],
@@ -418,18 +427,29 @@ export const usageReportsSent = sqliteTable(
  * edit the rows from Instance Settings. Missing rows fall back to the
  * built-in default.
  */
-export const rolePermissionPrompts = sqliteTable("role_permission_prompts", {
+export const rolePermissionPrompts = pgTable("role_permission_prompts", {
   role: text("role").primaryKey(),
   prompt: text("prompt").notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  updatedAt: timestampMs("updated_at")
+    .defaultNow()
     .notNull(),
 });
 
-export const messages = sqliteTable(
+/**
+ * Key/value store for operator settings that the first-run wizard and the
+ * admin screens change at runtime (API keys, GitHub App, mailer backend).
+ * Secret values are encrypted by services/crypto.ts before they are written.
+ */
+export const instanceSettings = pgTable("instance_settings", {
+  key: text("key").primaryKey(),
+  value: text("value"),
+  updatedAt: timestampMs("updated_at").defaultNow().notNull(),
+});
+
+export const messages = pgTable(
   "messages",
   {
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
@@ -441,8 +461,8 @@ export const messages = sqliteTable(
     content: text("content").notNull(),
     /** JSON-encoded array of {path, originalName} for image attachments */
     attachments: text("attachments"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [index("messages_project_idx").on(table.projectId)],
@@ -459,11 +479,11 @@ export const messages = sqliteTable(
  * Raw tool inputs, commands, and paths never belong here. The WebSocket handler
  * only writes the already-humanized payloads it is willing to send to a user.
  */
-export const chatEvents = sqliteTable(
+export const chatEvents = pgTable(
   "chat_events",
   {
     /** Monotonic durable cursor used for ordered catch-up. */
-    id: integer("id").primaryKey({ autoIncrement: true }),
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
     /** Stable public identifier used to merge/replay without duplicates. */
     eventId: text("event_id").notNull().unique(),
     projectId: text("project_id")
@@ -494,8 +514,8 @@ export const chatEvents = sqliteTable(
     content: text("content"),
     /** JSON metadata such as attachments, options, duration, or cost. */
     payload: text("payload"),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("created_at")
+      .defaultNow()
       .notNull(),
   },
   (table) => [

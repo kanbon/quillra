@@ -1,7 +1,7 @@
 /**
  * AES-256-GCM secret encryption for values we store in instance_settings.
  *
- * Threat model: "attacker got a copy of data/cms.sqlite". Without the master
+ * Threat model: "attacker got a copy of the database". Without the master
  * key that lives in the container env, the stored secrets are useless. This
  * does NOT defend against a compromised running process, the key is in
  * memory, and anyone with access to the container env can decrypt. That's

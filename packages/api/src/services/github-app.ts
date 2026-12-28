@@ -83,7 +83,7 @@ function pruneExpiredIssuedInstallationTokens(now = Date.now()): void {
  * Also wipes the installation-token cache because any cached tokens
  * are now as dead as the App itself.
  */
-export function clearGithubAppCredentials(): void {
+export async function clearGithubAppCredentials(): Promise<void> {
   pruneExpiredIssuedInstallationTokens();
   if (
     installationTokenResetPhase !== "finalizing" &&
@@ -93,7 +93,7 @@ export function clearGithubAppCredentials(): void {
       "GitHub App credentials cannot be cleared before installation tokens are revoked.",
     );
   }
-  setInstanceSettingsAtomically([
+  await setInstanceSettingsAtomically([
     { key: "GITHUB_APP_ID", value: null },
     { key: "GITHUB_APP_SLUG", value: null },
     { key: "GITHUB_APP_NAME", value: null },
@@ -111,24 +111,24 @@ type InstallationTokenResponse = {
   expires_at: string;
 };
 
-export function isGithubAppConfigured(): boolean {
-  const appId = getInstanceSetting("GITHUB_APP_ID");
-  const pem = getInstanceSetting("GITHUB_APP_PRIVATE_KEY");
+export async function isGithubAppConfigured(): Promise<boolean> {
+  const appId = await getInstanceSetting("GITHUB_APP_ID");
+  const pem = await getInstanceSetting("GITHUB_APP_PRIVATE_KEY");
   return Boolean(appId && pem);
 }
 
-export function getGithubAppCredentials(): GithubAppCreds | null {
-  const appId = getInstanceSetting("GITHUB_APP_ID");
-  const privateKey = getInstanceSetting("GITHUB_APP_PRIVATE_KEY");
+export async function getGithubAppCredentials(): Promise<GithubAppCreds | null> {
+  const appId = await getInstanceSetting("GITHUB_APP_ID");
+  const privateKey = await getInstanceSetting("GITHUB_APP_PRIVATE_KEY");
   if (!appId || !privateKey) return null;
   return {
     appId,
     privateKey,
-    slug: getInstanceSetting("GITHUB_APP_SLUG") ?? null,
-    name: getInstanceSetting("GITHUB_APP_NAME") ?? null,
-    clientId: getInstanceSetting("GITHUB_APP_CLIENT_ID") ?? null,
-    clientSecret: getInstanceSetting("GITHUB_APP_CLIENT_SECRET") ?? null,
-    webhookSecret: getInstanceSetting("GITHUB_APP_WEBHOOK_SECRET") ?? null,
+    slug: await getInstanceSetting("GITHUB_APP_SLUG") ?? null,
+    name: await getInstanceSetting("GITHUB_APP_NAME") ?? null,
+    clientId: await getInstanceSetting("GITHUB_APP_CLIENT_ID") ?? null,
+    clientSecret: await getInstanceSetting("GITHUB_APP_CLIENT_SECRET") ?? null,
+    webhookSecret: await getInstanceSetting("GITHUB_APP_WEBHOOK_SECRET") ?? null,
   };
 }
 
@@ -154,7 +154,7 @@ export function mintAppJwt(appId: string, privateKeyPem: string): string {
 }
 
 async function ghApp<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const creds = getGithubAppCredentials();
+  const creds = await getGithubAppCredentials();
   if (!creds) throw new Error("GitHub App is not configured");
   const jwt = mintAppJwt(creds.appId, creds.privateKey);
   const res = await fetch(`https://api.github.com${path}`, {
@@ -186,7 +186,7 @@ export function getGithubAppBotIdentity(
 ): Promise<{ name: string; email: string } | null> {
   if (botIdentityPromise) return botIdentityPromise;
   const lookup = (async () => {
-    const creds = getGithubAppCredentials();
+    const creds = await getGithubAppCredentials();
     if (!creds?.slug) return null;
     const name = `${creds.slug}[bot]`;
     try {
@@ -452,7 +452,7 @@ export type InstallationsResult = {
  * state instead of showing a stuck error banner forever.
  */
 export async function listInstallations(): Promise<InstallationsResult> {
-  if (!isGithubAppConfigured()) return { installations: [] };
+  if (!await isGithubAppConfigured()) return { installations: [] };
   try {
     const installations = await ghApp<Installation[]>("/app/installations");
     return { installations };
@@ -521,7 +521,7 @@ export async function exchangeManifestCode(
 
   // Persist every field, the secret ones go through the encryption layer
   // automatically via SECRET_KEYS in instance-settings.ts.
-  setInstanceSettingsAtomically([
+  await setInstanceSettingsAtomically([
     { key: "GITHUB_APP_ID", value: String(data.id) },
     { key: "GITHUB_APP_SLUG", value: data.slug },
     { key: "GITHUB_APP_NAME", value: data.name },

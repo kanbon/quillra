@@ -114,7 +114,7 @@ async function requireSetupAccess(
   if (c.get("clientSession")) {
     return { allowed: false, status: 403, message: "Owner only" };
   }
-  const status = getSetupStatus();
+  const status = await getSetupStatus();
   if (status.needsOwner) {
     if (hasServerAccess(c)) return { allowed: true };
     logServerAccessInstructions();
@@ -185,7 +185,7 @@ function webOriginFromRequest(c: {
 
 export const setupRouter = new Hono<{ Variables: Variables }>()
   .get("/status", async (c) => {
-    const status = getSetupStatus();
+    const status = await getSetupStatus();
     if (await isOwner(c)) return c.json({ ...status, access: "granted" as const });
     if (status.needsOwner && hasServerAccess(c)) {
       return c.json({ ...status, access: "granted" as const });
@@ -212,7 +212,7 @@ export const setupRouter = new Hono<{ Variables: Variables }>()
     });
   })
   .post("/unlock", async (c) => {
-    const status = getSetupStatus();
+    const status = await getSetupStatus();
     if (!status.needsOwner) {
       return c.json({ error: "The instance owner must manage setup now." }, 409);
     }
@@ -273,7 +273,7 @@ export const setupRouter = new Hono<{ Variables: Variables }>()
         ok: true,
         e2b: configured.status,
         verification: configured.verification,
-        status: { ...getSetupStatus(), access: "granted" as const },
+        status: { ...await getSetupStatus(), access: "granted" as const },
       });
     } catch (error) {
       if (error instanceof E2bConfigurationError) {
@@ -329,12 +329,12 @@ export const setupRouter = new Hono<{ Variables: Variables }>()
       if (!allowed.has(k as SettableKey)) continue;
       writes.push({ key: k as SettableKey, value: v });
     }
-    for (const w of writes) setInstanceSetting(w.key, w.value);
+    for (const w of writes) await setInstanceSetting(w.key, w.value);
 
     // Mailer may have new SMTP/Resend config, reset its cached transport
     resetMailer();
 
-    return c.json({ ok: true, status: { ...getSetupStatus(), access: "granted" as const } });
+    return c.json({ ok: true, status: { ...await getSetupStatus(), access: "granted" as const } });
   })
   /**
    * GitHub App Manifest flow, step 1: emit an HTML page with a form that
@@ -352,12 +352,12 @@ export const setupRouter = new Hono<{ Variables: Variables }>()
     if (!access.allowed) {
       return access.status === 401 ? c.text(access.message, 401) : c.text(access.message, 403);
     }
-    if (isGithubAppConfigured()) {
+    if (await isGithubAppConfigured()) {
       return c.text("Reset the existing GitHub App before creating a replacement.", 409);
     }
 
     const origin = originFromRequest(c);
-    const instanceName = getSetupStatus().values.INSTANCE_NAME?.value ?? "Quillra";
+    const instanceName = (await getSetupStatus()).values.INSTANCE_NAME?.value ?? "Quillra";
     const installationSecret = process.env.BETTER_AUTH_SECRET;
     if (!installationSecret) throw new Error("BETTER_AUTH_SECRET is required");
     // GitHub App names are global. The readable host helps owners identify the
@@ -472,7 +472,7 @@ export const setupRouter = new Hono<{ Variables: Variables }>()
       path: GITHUB_MANIFEST_FLOW_COOKIE_PATH,
       secure: shouldUseSecureCookies(),
     });
-    if (isGithubAppConfigured()) {
+    if (await isGithubAppConfigured()) {
       return c.text("Reset the existing GitHub App before creating a replacement.", 409);
     }
     try {
@@ -523,7 +523,7 @@ export const setupRouter = new Hono<{ Variables: Variables }>()
     }
     const origin = webOriginFromRequest(c);
     const installationId = c.req.query("installation_id") ?? "";
-    const status = getSetupStatus();
+    const status = await getSetupStatus();
     const dest = status.needsSetup
       ? `${origin}/setup?step=githubApp&installed=1${installationId ? `&installation_id=${installationId}` : ""}`
       : `${origin}/admin?tab=integrations&installed=1${installationId ? `&installation_id=${installationId}` : ""}`;

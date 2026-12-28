@@ -73,7 +73,7 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
       let summary = "";
       if (wantSummary && snapshot.hasChanges) {
         try {
-          const apiKey = getInstanceSetting("ANTHROPIC_API_KEY");
+          const apiKey = await getInstanceSetting("ANTHROPIC_API_KEY");
           if (apiKey && snapshot.diffOutput) {
             const res = await fetch("https://api.anthropic.com/v1/messages", {
               method: "POST",
@@ -405,7 +405,7 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
       // started while Haiku was responding.
       let commitMessage: string | null = null;
       try {
-        const apiKey = getInstanceSetting("ANTHROPIC_API_KEY");
+        const apiKey = await getInstanceSetting("ANTHROPIC_API_KEY");
         if (apiKey && diffSnapshot?.diffOutput) {
           const res = await fetch("https://api.anthropic.com/v1/messages", {
             method: "POST",

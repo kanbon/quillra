@@ -16,11 +16,11 @@
  * Owners (user.instanceRole === "owner") are exempt from hard caps.
  * They can never lock themselves out of their own instance.
  */
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import type { ProjectRole } from "../db/app-schema.js";
-import { usageAlertsSent, usageLimits } from "../db/app-schema.js";
+import { agentRuns, usageAlertsSent, usageLimits } from "../db/app-schema.js";
 import { user } from "../db/auth-schema.js";
-import { db, rawSqlite } from "../db/index.js";
+import { db } from "../db/index.js";
 import { getInstanceSetting } from "./instance-settings.js";
 
 export type EffectiveLimits = {
@@ -36,19 +36,27 @@ const DEFAULT_HARD_USD: number | null = null;
 
 type LimitRow = { scope: string; target: string; warn_usd: number | null; hard_usd: number | null };
 
-function readLimitRow(scope: "user" | "role" | "global", target: string): LimitRow | null {
-  const row = rawSqlite
-    .prepare(
-      "SELECT scope, target, warn_usd, hard_usd FROM usage_limits WHERE scope = ? AND target = ?",
-    )
-    .get(scope, target) as LimitRow | undefined;
+async function readLimitRow(
+  scope: "user" | "role" | "global",
+  target: string,
+): Promise<LimitRow | null> {
+  const [row] = await db
+    .select({
+      scope: usageLimits.scope,
+      target: usageLimits.target,
+      warn_usd: usageLimits.warnUsd,
+      hard_usd: usageLimits.hardUsd,
+    })
+    .from(usageLimits)
+    .where(and(eq(usageLimits.scope, scope), eq(usageLimits.target, target)))
+    .limit(1);
   return row ?? null;
 }
 
-export function getEffectiveLimits(userId: string, roleInProject: ProjectRole): EffectiveLimits {
-  const userRow = readLimitRow("user", userId);
-  const roleRow = readLimitRow("role", roleInProject);
-  const globalRow = readLimitRow("global", "");
+export async function getEffectiveLimits(userId: string, roleInProject: ProjectRole): Promise<EffectiveLimits> {
+  const userRow = await readLimitRow("user", userId);
+  const roleRow = await readLimitRow("role", roleInProject);
+  const globalRow = await readLimitRow("global", "");
 
   const pick = (
     field: "warn_usd" | "hard_usd",
@@ -87,15 +95,14 @@ export function currentMonthYmd(now: Date = new Date()): string {
 
 /** SUM(cost_usd) of every run this user has started since the start
  *  of the current calendar month. */
-export function getMonthToDateSpend(userId: string, now: Date = new Date()): number {
-  const start = firstOfCurrentMonthMs(now);
-  const row = rawSqlite
-    .prepare(
-      `SELECT COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS total
-         FROM agent_runs
-         WHERE user_id = ? AND created_at >= ?`,
-    )
-    .get(userId, start) as { total: number } | undefined;
+export async function getMonthToDateSpend(userId: string, now: Date = new Date()): Promise<number> {
+  const start = new Date(firstOfCurrentMonthMs(now));
+  const [row] = await db
+    .select({
+      total: sql<number>`coalesce(sum(${agentRuns.costUsd}::double precision), 0)::double precision`,
+    })
+    .from(agentRuns)
+    .where(and(eq(agentRuns.userId, userId), gte(agentRuns.createdAt, start)));
   return row?.total ?? 0;
 }
 
@@ -107,8 +114,8 @@ export async function shouldBlockRun(
   now: Date = new Date(),
   options: { allowOwnerExemption?: boolean } = {},
 ): Promise<{ blocked: boolean; limits: EffectiveLimits; spend: number }> {
-  const limits = getEffectiveLimits(userId, roleInProject);
-  const spend = getMonthToDateSpend(userId, now);
+  const limits = await getEffectiveLimits(userId, roleInProject);
+  const spend = await getMonthToDateSpend(userId, now);
 
   if (limits.hardUsd == null) {
     return { blocked: false, limits, spend };
@@ -172,8 +179,8 @@ export async function markAlertSent(
   }
 }
 
-export function getAlertRecipientEmail(fallback: string | null): string | null {
-  const explicit = getInstanceSetting("USAGE_ALERT_EMAIL");
+export async function getAlertRecipientEmail(fallback: string | null): Promise<string | null> {
+  const explicit = await getInstanceSetting("USAGE_ALERT_EMAIL");
   if (explicit?.trim()) return explicit.trim();
   return fallback;
 }
@@ -214,15 +221,12 @@ export async function upsertUsageLimit(
       .where(and(eq(usageLimits.scope, scope), eq(usageLimits.target, t)));
     return;
   }
-  // Upsert, sqlite's ON CONFLICT on the composite primary key.
-  rawSqlite
-    .prepare(
-      `INSERT INTO usage_limits (scope, target, warn_usd, hard_usd, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(scope, target) DO UPDATE SET
-         warn_usd = excluded.warn_usd,
-         hard_usd = excluded.hard_usd,
-         updated_at = excluded.updated_at`,
-    )
-    .run(scope, t, warnUsd, hardUsd, Date.now());
+  const updatedAt = new Date();
+  await db
+    .insert(usageLimits)
+    .values({ scope, target: t, warnUsd, hardUsd, updatedAt })
+    .onConflictDoUpdate({
+      target: [usageLimits.scope, usageLimits.target],
+      set: { warnUsd, hardUsd, updatedAt },
+    });
 }

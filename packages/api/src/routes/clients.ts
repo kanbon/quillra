@@ -19,7 +19,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { nanoid } from "nanoid";
 import { user } from "../db/auth-schema.js";
-import { db, rawSqlite } from "../db/index.js";
+import { db } from "../db/index.js";
 import {
   clientLoginCodes,
   clientSessions,
@@ -132,15 +132,15 @@ export const clientsRouter = new Hono()
     // Client access has no server-token recovery path. Refuse before looking
     // up membership so a disabled mailer cannot leak whether an address is a
     // client, and never persist or return a code that was not delivered.
-    if (!isMailerEnabled()) {
+    if (!await isMailerEnabled()) {
       return c.json(
         { error: "Email sign-in is unavailable because email delivery is not configured." },
         503,
       );
     }
 
-    const clientUserId = findExistingClientMember(email, projectId);
-    const hasPendingInvite = hasValidPendingClientProjectInvite(email, projectId);
+    const clientUserId = await findExistingClientMember(email, projectId);
+    const hasPendingInvite = await hasValidPendingClientProjectInvite(email, projectId);
 
     // Don't reveal whether the email is a member or invited. A pending invite
     // becomes a membership only after this delivered code is verified.
@@ -176,7 +176,7 @@ export const clientsRouter = new Hono()
       "",
     );
     const brand = projectBrandForEmail(resolvedBrand, projectId, publicOrigin);
-    const emailBody = renderLoginCodeEmail({
+    const emailBody = await renderLoginCodeEmail({
       brand,
       code,
       expiresInMinutes: CODE_TTL_MINUTES,
@@ -253,14 +253,14 @@ export const clientsRouter = new Hono()
 
     // Burn the code exactly once so concurrent requests cannot mint multiple
     // sessions from a single email code.
-    const consumed = rawSqlite
-      .prepare("DELETE FROM client_login_codes WHERE id = ? AND code_hash = ?")
-      .run(row.id, row.codeHash);
-    if (consumed.changes !== 1) return c.json({ error: "Invalid code" }, 400);
+    const consumed = await db
+      .delete(clientLoginCodes)
+      .where(and(eq(clientLoginCodes.id, row.id), eq(clientLoginCodes.codeHash, row.codeHash)));
+    if (consumed.rowCount !== 1) return c.json({ error: "Invalid code" }, 400);
 
     // Re-check access after consuming the OTP. A code issued before an invite
     // was revoked or expired cannot create a user, membership, or session.
-    const clientUserId = acceptClientLoginInvite(email, projectId);
+    const clientUserId = await acceptClientLoginInvite(email, projectId);
     if (!clientUserId) return c.json({ error: "No active client invite or membership" }, 403);
 
     await invalidateBetterAuthSession(c);

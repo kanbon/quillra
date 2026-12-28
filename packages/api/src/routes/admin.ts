@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { instanceInvites, projectGroups, projectMembers, projects } from "../db/app-schema.js";
 import { user } from "../db/auth-schema.js";
-import { db, rawSqlite } from "../db/index.js";
+import { isUniqueViolation } from "../db/errors.js";
+import { db } from "../db/index.js";
 import type { SessionUser } from "../lib/auth.js";
 import { emailEquals, normalizeEmail } from "../lib/email.js";
 import { getInstanceBrand } from "../services/branding.js";
@@ -175,15 +176,15 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
     // token to accept, the email-code login flow looks up the email
     // against instanceInvites automatically. Delivery still matters because
     // their later sign-in code uses the same mailer.
-    const emailConfigured = isMailerEnabled();
+    const emailConfigured = await isMailerEnabled();
     let emailed = false;
     if (emailConfigured) {
       try {
-        const org = getOrganizationInfo();
+        const org = await getOrganizationInfo();
         const base = (process.env.BETTER_AUTH_URL ?? "http://localhost:3000").replace(/\/$/, "");
         const loginUrl = `${base}/login?email=${encodeURIComponent(email)}`;
-        const brand = getInstanceBrand(new URL(c.req.url).host || null);
-        const emailBody = renderInviteEmail({
+        const brand = await getInstanceBrand(new URL(c.req.url).host || null);
+        const emailBody = await renderInviteEmail({
           brand,
           inviterName: r.user.name ?? r.user.email ?? null,
           role: "admin",
@@ -291,7 +292,7 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
   .get("/e2b", async (c) => {
     const r = await requireOwner(c);
     if ("error" in r) return r.error;
-    return c.json(getE2bConfigurationStatus());
+    return c.json(await getE2bConfigurationStatus());
   })
   .put("/e2b", async (c) => {
     const r = await requireOwner(c);
@@ -405,9 +406,9 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
    *   - perUser: one row per user (name/email) with their slice
    *   - perModel: one row per distinct model pulled from model_usage_json
    *
-   * Uses raw SQL because the per-model aggregation needs sqlite's
-   * json_each to flatten the JSON blob, drizzle doesn't have a
-   * clean ergonomic wrapper for that.
+   * Uses raw SQL because the per-model aggregation needs jsonb_each to
+   * flatten the JSON blob, drizzle doesn't have a clean ergonomic wrapper
+   * for that.
    */
   .get("/usage", async (c) => {
     const r = await requireOwner(c);
@@ -422,73 +423,72 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
     })();
 
     type Row = Record<string, number | string | null>;
+    const cutoff = new Date(cutoffMs);
     try {
-      const totals = rawSqlite
-        .prepare(
-          `SELECT
-             COUNT(*) as runs,
-             COALESCE(SUM(CAST(cost_usd AS REAL)), 0) as cost_usd,
-             COALESCE(SUM(input_tokens), 0) as input_tokens,
-             COALESCE(SUM(output_tokens), 0) as output_tokens,
-             COALESCE(SUM(cache_read_tokens), 0) as cache_read_tokens,
-             COALESCE(SUM(cache_creation_tokens), 0) as cache_creation_tokens
-           FROM agent_runs
-           WHERE created_at >= ?`,
-        )
-        .get(cutoffMs) as Row;
+      // Sums are cast to double precision so the driver returns JavaScript
+      // numbers; Postgres would otherwise send bigint and numeric as strings.
+      const totals = (
+        await db.execute<Row>(sql`
+          SELECT
+            count(*)::int AS runs,
+            coalesce(sum(cost_usd::double precision), 0)::double precision AS cost_usd,
+            coalesce(sum(input_tokens), 0)::double precision AS input_tokens,
+            coalesce(sum(output_tokens), 0)::double precision AS output_tokens,
+            coalesce(sum(cache_read_tokens), 0)::double precision AS cache_read_tokens,
+            coalesce(sum(cache_creation_tokens), 0)::double precision AS cache_creation_tokens
+          FROM agent_runs
+          WHERE created_at >= ${cutoff}`)
+      ).rows[0];
 
-      const perProject = rawSqlite
-        .prepare(
-          `SELECT
-             ar.project_id as project_id,
-             COALESCE(p.name, '(deleted project)') as project_name,
-             COUNT(*) as runs,
-             COALESCE(SUM(CAST(ar.cost_usd AS REAL)), 0) as cost_usd,
-             COALESCE(SUM(ar.input_tokens + ar.output_tokens + ar.cache_read_tokens + ar.cache_creation_tokens), 0) as total_tokens
-           FROM agent_runs ar
-           LEFT JOIN projects p ON p.id = ar.project_id
-           WHERE ar.created_at >= ?
-           GROUP BY ar.project_id
-           ORDER BY cost_usd DESC`,
-        )
-        .all(cutoffMs) as Row[];
+      const perProject = (
+        await db.execute<Row>(sql`
+          SELECT
+            ar.project_id AS project_id,
+            coalesce(p.name, '(deleted project)') AS project_name,
+            count(*)::int AS runs,
+            coalesce(sum(ar.cost_usd::double precision), 0)::double precision AS cost_usd,
+            coalesce(sum(ar.input_tokens + ar.output_tokens + ar.cache_read_tokens + ar.cache_creation_tokens), 0)::double precision AS total_tokens
+          FROM agent_runs ar
+          LEFT JOIN projects p ON p.id = ar.project_id
+          WHERE ar.created_at >= ${cutoff}
+          GROUP BY ar.project_id, p.name
+          ORDER BY cost_usd DESC`)
+      ).rows;
 
-      const perUser = rawSqlite
-        .prepare(
-          `SELECT
-             ar.user_id as user_id,
-             COALESCE(u.name, u.email, '(unknown)') as display_name,
-             COALESCE(u.email, '') as email,
-             COALESCE(u.monthly_usage_reports_enabled, 0) as reports_enabled,
-             COUNT(*) as runs,
-             COALESCE(SUM(CAST(ar.cost_usd AS REAL)), 0) as cost_usd,
-             COALESCE(SUM(ar.input_tokens + ar.output_tokens + ar.cache_read_tokens + ar.cache_creation_tokens), 0) as total_tokens
-           FROM agent_runs ar
-           LEFT JOIN user u ON u.id = ar.user_id
-           WHERE ar.created_at >= ?
-           GROUP BY ar.user_id
-           ORDER BY cost_usd DESC`,
-        )
-        .all(cutoffMs) as Row[];
+      const perUser = (
+        await db.execute<Row>(sql`
+          SELECT
+            ar.user_id AS user_id,
+            coalesce(u.name, u.email, '(unknown)') AS display_name,
+            coalesce(u.email, '') AS email,
+            CASE WHEN u.monthly_usage_reports_enabled THEN 1 ELSE 0 END AS reports_enabled,
+            count(*)::int AS runs,
+            coalesce(sum(ar.cost_usd::double precision), 0)::double precision AS cost_usd,
+            coalesce(sum(ar.input_tokens + ar.output_tokens + ar.cache_read_tokens + ar.cache_creation_tokens), 0)::double precision AS total_tokens
+          FROM agent_runs ar
+          LEFT JOIN "user" u ON u.id = ar.user_id
+          WHERE ar.created_at >= ${cutoff}
+          GROUP BY ar.user_id, u.name, u.email, u.monthly_usage_reports_enabled
+          ORDER BY cost_usd DESC`)
+      ).rows;
 
-      const perModel = rawSqlite
-        .prepare(
-          `SELECT
-             je.key as model,
-             COUNT(*) as runs,
-             COALESCE(SUM(CAST(json_extract(je.value, '$.costUSD') AS REAL)), 0) as cost_usd,
-             COALESCE(SUM(COALESCE(json_extract(je.value, '$.inputTokens'), 0)), 0) as input_tokens,
-             COALESCE(SUM(COALESCE(json_extract(je.value, '$.outputTokens'), 0)), 0) as output_tokens,
-             COALESCE(SUM(COALESCE(json_extract(je.value, '$.cacheReadInputTokens'), 0)), 0) as cache_read_tokens,
-             COALESCE(SUM(COALESCE(json_extract(je.value, '$.cacheCreationInputTokens'), 0)), 0) as cache_creation_tokens
-           FROM agent_runs ar,
-                json_each(ar.model_usage_json) je
-           WHERE ar.created_at >= ?
-             AND ar.model_usage_json IS NOT NULL
-           GROUP BY je.key
-           ORDER BY cost_usd DESC`,
-        )
-        .all(cutoffMs) as Row[];
+      const perModel = (
+        await db.execute<Row>(sql`
+          SELECT
+            je.key AS model,
+            count(*)::int AS runs,
+            coalesce(sum((je.value->>'costUSD')::double precision), 0)::double precision AS cost_usd,
+            coalesce(sum((je.value->>'inputTokens')::double precision), 0)::double precision AS input_tokens,
+            coalesce(sum((je.value->>'outputTokens')::double precision), 0)::double precision AS output_tokens,
+            coalesce(sum((je.value->>'cacheReadInputTokens')::double precision), 0)::double precision AS cache_read_tokens,
+            coalesce(sum((je.value->>'cacheCreationInputTokens')::double precision), 0)::double precision AS cache_creation_tokens
+          FROM agent_runs ar
+          CROSS JOIN LATERAL jsonb_each(ar.model_usage_json::jsonb) AS je(key, value)
+          WHERE ar.created_at >= ${cutoff}
+            AND ar.model_usage_json IS NOT NULL
+          GROUP BY je.key
+          ORDER BY cost_usd DESC`)
+      ).rows;
 
       return c.json({
         range,
@@ -499,7 +499,8 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
         perModel,
       });
     } catch (e) {
-      return c.json({ error: e instanceof Error ? e.message : "Usage query failed" }, 500);
+      console.error("[admin] usage query failed:", e);
+      return c.json({ error: "Usage query failed" }, 500);
     }
   })
 
@@ -525,63 +526,61 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
 
     type AggRow = Record<string, number | string | null>;
 
-    const monthly = rawSqlite
-      .prepare(
-        `SELECT
-           strftime('%Y-%m', created_at / 1000, 'unixepoch') AS month,
-           COUNT(*) AS runs,
-           COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS cost_usd,
-           COALESCE(SUM(input_tokens), 0) AS input_tokens,
-           COALESCE(SUM(output_tokens), 0) AS output_tokens
-         FROM agent_runs
-         WHERE user_id = ? AND created_at >= ?
-         GROUP BY month
-         ORDER BY month ASC`,
-      )
-      .all(userId, from) as AggRow[];
+    const fromDate = new Date(from);
 
-    const perProject = rawSqlite
-      .prepare(
-        `SELECT
-           ar.project_id AS project_id,
-           COALESCE(p.name, '(deleted project)') AS project_name,
-           COUNT(*) AS runs,
-           COALESCE(SUM(CAST(ar.cost_usd AS REAL)), 0) AS cost_usd
-         FROM agent_runs ar
-         LEFT JOIN projects p ON p.id = ar.project_id
-         WHERE ar.user_id = ? AND ar.created_at >= ?
-         GROUP BY ar.project_id
-         ORDER BY cost_usd DESC`,
-      )
-      .all(userId, from) as AggRow[];
+    const monthly = (
+      await db.execute<AggRow>(sql`
+        SELECT
+          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month,
+          count(*)::int AS runs,
+          coalesce(sum(cost_usd::double precision), 0)::double precision AS cost_usd,
+          coalesce(sum(input_tokens), 0)::double precision AS input_tokens,
+          coalesce(sum(output_tokens), 0)::double precision AS output_tokens
+        FROM agent_runs
+        WHERE user_id = ${userId} AND created_at >= ${fromDate}
+        GROUP BY month
+        ORDER BY month ASC`)
+    ).rows;
 
-    const perModel = rawSqlite
-      .prepare(
-        `SELECT
-           je.key AS model,
-           COALESCE(SUM(CAST(json_extract(je.value, '$.costUSD') AS REAL)), 0) AS cost_usd,
-           COUNT(DISTINCT ar.id) AS runs,
-           COALESCE(SUM(CAST(json_extract(je.value, '$.inputTokens') AS INTEGER)), 0) AS input_tokens,
-           COALESCE(SUM(CAST(json_extract(je.value, '$.outputTokens') AS INTEGER)), 0) AS output_tokens
-         FROM agent_runs ar,
-              json_each(COALESCE(ar.model_usage_json, '{}')) AS je
-         WHERE ar.user_id = ? AND ar.created_at >= ?
-         GROUP BY je.key
-         ORDER BY cost_usd DESC`,
-      )
-      .all(userId, from) as AggRow[];
+    const perProject = (
+      await db.execute<AggRow>(sql`
+        SELECT
+          ar.project_id AS project_id,
+          coalesce(p.name, '(deleted project)') AS project_name,
+          count(*)::int AS runs,
+          coalesce(sum(ar.cost_usd::double precision), 0)::double precision AS cost_usd
+        FROM agent_runs ar
+        LEFT JOIN projects p ON p.id = ar.project_id
+        WHERE ar.user_id = ${userId} AND ar.created_at >= ${fromDate}
+        GROUP BY ar.project_id, p.name
+        ORDER BY cost_usd DESC`)
+    ).rows;
 
-    const totals = rawSqlite
-      .prepare(
-        `SELECT
-           COUNT(*) AS runs,
-           COALESCE(SUM(CAST(cost_usd AS REAL)), 0) AS cost_usd,
-           COALESCE(SUM(input_tokens), 0) AS input_tokens,
-           COALESCE(SUM(output_tokens), 0) AS output_tokens
-         FROM agent_runs
-         WHERE user_id = ? AND created_at >= ?`,
-      )
-      .get(userId, from) as AggRow;
+    const perModel = (
+      await db.execute<AggRow>(sql`
+        SELECT
+          je.key AS model,
+          coalesce(sum((je.value->>'costUSD')::double precision), 0)::double precision AS cost_usd,
+          count(DISTINCT ar.id)::int AS runs,
+          coalesce(sum((je.value->>'inputTokens')::double precision), 0)::double precision AS input_tokens,
+          coalesce(sum((je.value->>'outputTokens')::double precision), 0)::double precision AS output_tokens
+        FROM agent_runs ar
+        CROSS JOIN LATERAL jsonb_each(coalesce(ar.model_usage_json, '{}')::jsonb) AS je(key, value)
+        WHERE ar.user_id = ${userId} AND ar.created_at >= ${fromDate}
+        GROUP BY je.key
+        ORDER BY cost_usd DESC`)
+    ).rows;
+
+    const totals = (
+      await db.execute<AggRow>(sql`
+        SELECT
+          count(*)::int AS runs,
+          coalesce(sum(cost_usd::double precision), 0)::double precision AS cost_usd,
+          coalesce(sum(input_tokens), 0)::double precision AS input_tokens,
+          coalesce(sum(output_tokens), 0)::double precision AS output_tokens
+        FROM agent_runs
+        WHERE user_id = ${userId} AND created_at >= ${fromDate}`)
+    ).rows[0];
 
     return c.json({
       user: { id: u.id, displayName: u.name || u.email, email: u.email },
@@ -603,7 +602,7 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
     const r = await requireOwner(c);
     if ("error" in r) return r.error;
     const rows = await listUsageLimitRows();
-    const alertEmail = getInstanceSetting("USAGE_ALERT_EMAIL") ?? "";
+    const alertEmail = await getInstanceSetting("USAGE_ALERT_EMAIL") ?? "";
     const fallbackEmail = (await getOwnerEmail()) ?? "";
     return c.json({ rows, alertEmail, fallbackEmail });
   })
@@ -638,7 +637,7 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
       await upsertUsageLimit(row.scope, row.target, row.warnUsd, row.hardUsd);
     }
     if (parsed.data.alertEmail !== undefined) {
-      setInstanceSetting("USAGE_ALERT_EMAIL", parsed.data.alertEmail);
+      await setInstanceSetting("USAGE_ALERT_EMAIL", parsed.data.alertEmail);
     }
     return c.json({ ok: true });
   })
@@ -789,12 +788,14 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
       });
       return c.json({ id, ok: true });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Create failed";
-      // SQLite UNIQUE on slug => surface a friendly error.
-      if (msg.toLowerCase().includes("unique")) {
+      // UNIQUE on slug => surface a friendly error.
+      if (isUniqueViolation(e)) {
         return c.json({ error: "A group with that slug already exists." }, 409);
       }
-      return c.json({ error: msg }, 500);
+      // Driver errors carry the SQL text and its parameters; log them instead
+      // of sending them to the browser.
+      console.error("[admin] failed to create project group:", e);
+      return c.json({ error: "Create failed" }, 500);
     }
   })
 
@@ -835,11 +836,11 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
       await db.update(projectGroups).set(patch).where(eq(projectGroups.id, id));
       return c.json({ ok: true });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Save failed";
-      if (msg.toLowerCase().includes("unique")) {
+      if (isUniqueViolation(e)) {
         return c.json({ error: "A group with that slug already exists." }, 409);
       }
-      return c.json({ error: msg }, 500);
+      console.error("[admin] failed to update project group:", e);
+      return c.json({ error: "Save failed" }, 500);
     }
   })
 

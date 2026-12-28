@@ -76,15 +76,15 @@ describe("GitHub App user connections", () => {
     insertUser(rawSqlite, "user-a", "a@example.com");
     insertUser(rawSqlite, "user-b", "b@example.com");
 
-    const flow = service.issueGithubOauthState("user-a", "//attacker.example/path");
+    const flow = await service.issueGithubOauthState("user-a", "//attacker.example/path");
     expect(flow.state).not.toContain("=");
     expect(flow.codeChallenge).not.toContain("=");
-    expect(service.consumeGithubOauthState("user-b", flow.state)).toBeNull();
+    expect(await service.consumeGithubOauthState("user-b", flow.state)).toBeNull();
 
-    const consumed = service.consumeGithubOauthState("user-a", flow.state);
+    const consumed = await service.consumeGithubOauthState("user-a", flow.state);
     expect(consumed?.returnTo).toBe("/");
     expect(consumed?.codeVerifier.length).toBeGreaterThan(40);
-    expect(service.consumeGithubOauthState("user-a", flow.state)).toBeNull();
+    expect(await service.consumeGithubOauthState("user-a", flow.state)).toBeNull();
   });
 
   it("returns only repositories where the user has write access", async () => {

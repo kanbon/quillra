@@ -1,5 +1,5 @@
 /**
- * Runtime-mutable instance settings stored in SQLite, with env var fallback
+ * Runtime-mutable instance settings stored in Postgres, with env var fallback
  * and AES-256-GCM encryption at rest for values flagged as secrets.
  *
  * Precedence for reads: DB (decrypted on the fly) → env var → default.
@@ -11,10 +11,12 @@
  * every secret row and re-encrypts any legacy plaintext value in place.
  * Idempotent, O(number of secret keys).
  */
-import { rawSqlite } from "../db/index.js";
+import { eq, isNotNull, sql } from "drizzle-orm";
+import { instanceSettings } from "../db/app-schema.js";
+import { user } from "../db/auth-schema.js";
+import { db } from "../db/index.js";
 import { decryptSecret, encryptSecret, isEncryptedV1 } from "./crypto.js";
 
-type Row = { value: string | null };
 
 /** Keys the wizard is allowed to set. Anything else is rejected. */
 export const SETTABLE_KEYS = [
@@ -85,7 +87,7 @@ export const SECRET_KEYS = new Set<SettableKey>([
 ]);
 
 /** Internal trust state must only come from a successful browser/API
- * verification persisted in SQLite. Environment variables may supply the
+ * verification persisted in the database. Environment variables may supply the
  * credential itself, but cannot bypass that live check. */
 const DATABASE_ONLY_KEYS = new Set<string>(["E2B_ENABLED", "E2B_VERIFIED_AT"]);
 
@@ -94,31 +96,28 @@ const DATABASE_ONLY_KEYS = new Set<string>(["E2B_ENABLED", "E2B_VERIFIED_AT"]);
  * a secret and whose value isn't already in the v1 envelope, and encrypts
  * it in place. Safe to run on every boot, it's a no-op after the first
  * successful pass.
- *
- * Wrapped in a try so a fresh install with no instance_settings table
- * yet doesn't crash boot.
  */
-(function migrateLegacyPlaintextSecrets() {
-  try {
-    const rows = rawSqlite
-      .prepare("SELECT key, value FROM instance_settings WHERE value IS NOT NULL")
-      .all() as { key: string; value: string }[];
-    for (const row of rows) {
-      if (!SECRET_KEYS.has(row.key as SettableKey)) continue;
-      if (!row.value || isEncryptedV1(row.value)) continue;
-      try {
-        const enc = encryptSecret(row.value);
-        rawSqlite
-          .prepare("UPDATE instance_settings SET value = ?, updated_at = ? WHERE key = ?")
-          .run(enc, Date.now(), row.key);
-      } catch (e) {
-        console.warn(`[instance-settings] failed to encrypt ${row.key}:`, e);
-      }
+async function migrateLegacyPlaintextSecrets(): Promise<void> {
+  const rows = await db
+    .select({ key: instanceSettings.key, value: instanceSettings.value })
+    .from(instanceSettings)
+    .where(isNotNull(instanceSettings.value));
+  for (const row of rows) {
+    if (!SECRET_KEYS.has(row.key as SettableKey)) continue;
+    if (!row.value || isEncryptedV1(row.value)) continue;
+    try {
+      const enc = encryptSecret(row.value);
+      await db
+        .update(instanceSettings)
+        .set({ value: enc, updatedAt: new Date() })
+        .where(eq(instanceSettings.key, row.key));
+    } catch (e) {
+      console.warn(`[instance-settings] failed to encrypt ${row.key}:`, e);
     }
-  } catch {
-    // Fresh install, instance_settings table doesn't exist yet. Nothing to migrate.
   }
-})();
+}
+
+await migrateLegacyPlaintextSecrets();
 
 /**
  * Read the raw DB value for a key and, if it's a secret, decrypt it.
@@ -126,14 +125,17 @@ const DATABASE_ONLY_KEYS = new Set<string>(["E2B_ENABLED", "E2B_VERIFIED_AT"]);
  * secret keys (should be rare after the boot migration, but can happen
  * if the migration failed) are returned as-is so reads don't hard-fail.
  */
-function readDbValue(key: string): string | undefined {
+async function readDbValue(key: string): Promise<string | undefined> {
   let dbVal: string | undefined;
   try {
-    const row = rawSqlite.prepare("SELECT value FROM instance_settings WHERE key = ?").get(key) as
-      | Row
-      | undefined;
+    const [row] = await db
+      .select({ value: instanceSettings.value })
+      .from(instanceSettings)
+      .where(eq(instanceSettings.key, key))
+      .limit(1);
     dbVal = row?.value ?? undefined;
-  } catch {
+  } catch (error) {
+    console.error(`[instance-settings] failed to read ${key}:`, error);
     return undefined;
   }
   if (!dbVal) return undefined;
@@ -152,12 +154,12 @@ function readDbValue(key: string): string | undefined {
  * Get a setting with DB → env → default precedence. Most callers only
  * need to pass the key; we look up the same env var name by convention.
  */
-export function getInstanceSetting(
+export async function getInstanceSetting(
   key: string,
   envKey?: string,
   fallback?: string,
-): string | undefined {
-  const v = readDbValue(key)?.trim();
+): Promise<string | undefined> {
+  const v = (await readDbValue(key))?.trim();
   if (v) return v;
   if (DATABASE_ONLY_KEYS.has(key)) return fallback;
   const envValue = process.env[envKey ?? key]?.trim();
@@ -165,41 +167,39 @@ export function getInstanceSetting(
   return fallback;
 }
 
-export function setInstanceSetting(key: SettableKey, value: string | null): void {
-  setInstanceSettingsAtomically([{ key, value }]);
+export async function setInstanceSetting(key: SettableKey, value: string | null): Promise<void> {
+  await setInstanceSettingsAtomically([{ key, value }]);
 }
 
 /**
- * Apply related settings as one SQLite transaction. Secret encryption is
- * completed before the transaction starts, so an encryption failure cannot
- * leave half of a credential bundle persisted.
+ * Apply related settings as one transaction. Secret encryption is completed
+ * before the transaction starts, so an encryption failure cannot leave half
+ * of a credential bundle persisted.
  */
-export function setInstanceSettingsAtomically(
+export async function setInstanceSettingsAtomically(
   writes: ReadonlyArray<{ key: SettableKey; value: string | null }>,
-): void {
-  const now = Date.now();
+): Promise<void> {
+  const now = new Date();
   const prepared = writes.map(({ key, value }) => ({
     key,
     stored:
       value === null || value === "" ? null : SECRET_KEYS.has(key) ? encryptSecret(value) : value,
   }));
-  const apply = rawSqlite.transaction(
-    (items: ReadonlyArray<{ key: SettableKey; stored: string | null }>) => {
-      const remove = rawSqlite.prepare("DELETE FROM instance_settings WHERE key = ?");
-      const upsert = rawSqlite.prepare(
-        `INSERT INTO instance_settings (key, value, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-      );
-      for (const { key, stored } of items) {
-        if (stored === null) {
-          remove.run(key);
-        } else {
-          upsert.run(key, stored, now);
-        }
+  await db.transaction(async (transaction) => {
+    for (const { key, stored } of prepared) {
+      if (stored === null) {
+        await transaction.delete(instanceSettings).where(eq(instanceSettings.key, key));
+      } else {
+        await transaction
+          .insert(instanceSettings)
+          .values({ key, value: stored, updatedAt: now })
+          .onConflictDoUpdate({
+            target: instanceSettings.key,
+            set: { value: stored, updatedAt: now },
+          });
       }
-    },
-  );
-  apply(prepared);
+    }
+  });
 }
 
 /**
@@ -216,14 +216,22 @@ export type OrganizationInfo = {
   website: string | null;
 };
 
-export function getOrganizationInfo(): OrganizationInfo {
+export async function getOrganizationInfo(): Promise<OrganizationInfo> {
+  const [instanceName, operatorName, company, email, address, website] = await Promise.all([
+    await getInstanceSetting("INSTANCE_NAME"),
+    await getInstanceSetting("INSTANCE_OPERATOR_NAME"),
+    await getInstanceSetting("INSTANCE_OPERATOR_COMPANY"),
+    await getInstanceSetting("INSTANCE_OPERATOR_EMAIL"),
+    await getInstanceSetting("INSTANCE_OPERATOR_ADDRESS"),
+    await getInstanceSetting("INSTANCE_OPERATOR_WEBSITE"),
+  ]);
   return {
-    instanceName: getInstanceSetting("INSTANCE_NAME") || "Quillra",
-    operatorName: getInstanceSetting("INSTANCE_OPERATOR_NAME") ?? null,
-    company: getInstanceSetting("INSTANCE_OPERATOR_COMPANY") ?? null,
-    email: getInstanceSetting("INSTANCE_OPERATOR_EMAIL") ?? null,
-    address: getInstanceSetting("INSTANCE_OPERATOR_ADDRESS") ?? null,
-    website: getInstanceSetting("INSTANCE_OPERATOR_WEBSITE") ?? null,
+    instanceName: instanceName || "Quillra",
+    operatorName: operatorName ?? null,
+    company: company ?? null,
+    email: email ?? null,
+    address: address ?? null,
+    website: website ?? null,
   };
 }
 
@@ -233,17 +241,17 @@ export function getOrganizationInfo(): OrganizationInfo {
  * to decide whether to show its welcome screen and by the /admin tabs to
  * render their "set" / "from env" / "from db" badges.
  */
-export function getSetupStatus(): {
+export async function getSetupStatus(): Promise<{
   needsSetup: boolean;
   missing: string[];
   /** True when no owner exists yet, so the protected wizard must create
    *  the first owner through passwordless email verification. */
   needsOwner: boolean;
   values: Record<string, { set: boolean; source: "db" | "env" | "none"; value?: string }>;
-} {
+}> {
   const out: Record<string, { set: boolean; source: "db" | "env" | "none"; value?: string }> = {};
   for (const key of SETTABLE_KEYS) {
-    const dbVal = readDbValue(key)?.trim() || undefined;
+    const dbVal = (await readDbValue(key))?.trim() || undefined;
     const envVal = DATABASE_ONLY_KEYS.has(key) ? undefined : process.env[key]?.trim();
     const source: "db" | "env" | "none" = dbVal ? "db" : envVal ? "env" : "none";
     const set = Boolean(dbVal || envVal);
@@ -282,15 +290,12 @@ export function getSetupStatus(): {
 
   // Bootstrap check: is there an actual owner? Stray or pre-seeded member
   // rows must not permanently strand an installation without an operator.
-  let needsOwner = false;
-  try {
-    const row = rawSqlite
-      .prepare("SELECT count(*) as c FROM user WHERE instance_role = 'owner'")
-      .get() as { c: number } | undefined;
-    needsOwner = !row || row.c === 0;
-  } catch {
-    needsOwner = true;
-  }
+  const [owner] = await db
+    .select({ present: sql<number>`1` })
+    .from(user)
+    .where(eq(user.instanceRole, "owner"))
+    .limit(1);
+  const needsOwner = !owner;
   if (needsOwner) missing.push("__owner");
 
   return { needsSetup: missing.length > 0, missing, needsOwner, values: out };

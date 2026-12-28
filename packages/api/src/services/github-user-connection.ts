@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { rawSqlite } from "../db/index.js";
+import { and, eq, lte, or } from "drizzle-orm";
+import { githubOauthStates, githubUserConnections } from "../db/app-schema.js";
+import { db } from "../db/index.js";
 import { decryptSecret, encryptSecret } from "./crypto.js";
 import { getGithubAppCredentials } from "./github-app.js";
 
@@ -26,11 +28,6 @@ type GithubConnectionRow = {
   refresh_token_expires_at: number | null;
 };
 
-type GithubOauthStateRow = {
-  code_verifier: string;
-  return_to: string;
-  expires_at: number;
-};
 
 type GithubTokenResponse = {
   access_token?: string;
@@ -116,8 +113,8 @@ export class GithubResponseTooLargeError extends Error {
   }
 }
 
-function githubOauthCredentials(): { clientId: string; clientSecret: string } {
-  const creds = getGithubAppCredentials();
+async function githubOauthCredentials(): Promise<{ clientId: string; clientSecret: string }> {
+  const creds = await getGithubAppCredentials();
   if (!creds?.clientId || !creds.clientSecret) {
     throw new Error("Quillra GitHub App OAuth is not configured.");
   }
@@ -154,69 +151,62 @@ export function sanitizeGithubReturnTo(value: string | undefined | null): string
   }
 }
 
-export function issueGithubOauthState(
+export async function issueGithubOauthState(
   userId: string,
   returnTo: string | undefined | null,
-): { state: string; codeChallenge: string } {
+): Promise<{ state: string; codeChallenge: string }> {
   if (githubAppResetting) {
     throw new GithubConnectionRequiredError("The GitHub App is being reset. Try again.");
   }
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(48).toString("base64url");
-  const now = Date.now();
-  rawSqlite
-    .prepare("DELETE FROM github_oauth_states WHERE expires_at <= ? OR user_id = ?")
-    .run(now, userId);
-  rawSqlite
-    .prepare(
-      `INSERT INTO github_oauth_states
-        (state_hash, user_id, code_verifier, return_to, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      stateHash(state),
+  const now = new Date();
+  await db.transaction(async (transaction) => {
+    await transaction
+      .delete(githubOauthStates)
+      .where(or(lte(githubOauthStates.expiresAt, now), eq(githubOauthStates.userId, userId)));
+    await transaction.insert(githubOauthStates).values({
+      stateHash: stateHash(state),
       userId,
-      encryptSecret(verifier),
-      sanitizeGithubReturnTo(returnTo),
-      now + OAUTH_STATE_TTL_MS,
-      now,
-    );
+      codeVerifier: encryptSecret(verifier),
+      returnTo: sanitizeGithubReturnTo(returnTo),
+      expiresAt: new Date(now.getTime() + OAUTH_STATE_TTL_MS),
+      createdAt: now,
+    });
+  });
   return {
     state,
     codeChallenge: sha256(verifier).toString("base64url"),
   };
 }
 
-export function consumeGithubOauthState(
+export async function consumeGithubOauthState(
   userId: string,
   state: string,
-): { codeVerifier: string; returnTo: string } | null {
+): Promise<{ codeVerifier: string; returnTo: string } | null> {
   if (!state || state.length > 512) return null;
-  const hash = stateHash(state);
-  const consume = rawSqlite.transaction(() => {
-    const row = rawSqlite
-      .prepare(
-        `SELECT code_verifier, return_to, expires_at
-           FROM github_oauth_states
-          WHERE state_hash = ? AND user_id = ?`,
-      )
-      .get(hash, userId) as GithubOauthStateRow | undefined;
-    if (!row) return null;
-    rawSqlite.prepare("DELETE FROM github_oauth_states WHERE state_hash = ?").run(hash);
-    if (row.expires_at <= Date.now()) return null;
-    return row;
-  });
-  const row = consume();
-  if (!row) return null;
+  // One DELETE ... RETURNING both reads and burns the state, so a replayed
+  // callback racing with this one finds no row.
+  const [row] = await db
+    .delete(githubOauthStates)
+    .where(
+      and(eq(githubOauthStates.stateHash, stateHash(state)), eq(githubOauthStates.userId, userId)),
+    )
+    .returning({
+      codeVerifier: githubOauthStates.codeVerifier,
+      returnTo: githubOauthStates.returnTo,
+      expiresAt: githubOauthStates.expiresAt,
+    });
+  if (!row || row.expiresAt.getTime() <= Date.now()) return null;
   return {
-    codeVerifier: decryptSecret(row.code_verifier),
-    returnTo: sanitizeGithubReturnTo(row.return_to),
+    codeVerifier: decryptSecret(row.codeVerifier),
+    returnTo: sanitizeGithubReturnTo(row.returnTo),
   };
 }
 
-function tokenExpiry(now: number, seconds: number | undefined): number | null {
+function tokenExpiry(now: number, seconds: number | undefined): Date | null {
   return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
-    ? now + seconds * 1_000
+    ? new Date(now + seconds * 1_000)
     : null;
 }
 
@@ -327,7 +317,7 @@ async function performGithubConnection(args: {
   const refresh = tokenRefreshes.get(args.userId);
   if (refresh) await refresh.catch(() => undefined);
 
-  const { clientId, clientSecret } = githubOauthCredentials();
+  const { clientId, clientSecret } = await githubOauthCredentials();
   const token = await exchangeToken(
     new URLSearchParams({
       client_id: clientId,
@@ -343,32 +333,19 @@ async function performGithubConnection(args: {
   }
 
   const now = Date.now();
-  rawSqlite
-    .prepare(
-      `INSERT INTO github_user_connections (
-         user_id, github_user_id, github_login, access_token, refresh_token,
-         access_token_expires_at, refresh_token_expires_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         github_user_id = excluded.github_user_id,
-         github_login = excluded.github_login,
-         access_token = excluded.access_token,
-         refresh_token = excluded.refresh_token,
-         access_token_expires_at = excluded.access_token_expires_at,
-         refresh_token_expires_at = excluded.refresh_token_expires_at,
-         updated_at = excluded.updated_at`,
-    )
-    .run(
-      args.userId,
-      String(profile.id),
-      profile.login,
-      encryptSecret(token.access_token!),
-      token.refresh_token ? encryptSecret(token.refresh_token) : null,
-      tokenExpiry(now, token.expires_in),
-      tokenExpiry(now, token.refresh_token_expires_in),
-      now,
-      now,
-    );
+  const connection = {
+    githubUserId: String(profile.id),
+    githubLogin: profile.login,
+    accessToken: encryptSecret(token.access_token!),
+    refreshToken: token.refresh_token ? encryptSecret(token.refresh_token) : null,
+    accessTokenExpiresAt: tokenExpiry(now, token.expires_in),
+    refreshTokenExpiresAt: tokenExpiry(now, token.refresh_token_expires_in),
+    updatedAt: new Date(now),
+  };
+  await db
+    .insert(githubUserConnections)
+    .values({ userId: args.userId, ...connection, createdAt: new Date(now) })
+    .onConflictDoUpdate({ target: githubUserConnections.userId, set: connection });
   return { githubLogin: profile.login };
 }
 
@@ -408,24 +385,29 @@ export function completeGithubConnection(args: {
   return connection;
 }
 
-function connectionForUser(userId: string): GithubConnectionRow | null {
-  return (
-    (rawSqlite
-      .prepare(
-        `SELECT user_id, github_user_id, github_login, access_token, refresh_token,
-                access_token_expires_at, refresh_token_expires_at
-           FROM github_user_connections
-          WHERE user_id = ?`,
-      )
-      .get(userId) as GithubConnectionRow | undefined) ?? null
-  );
+async function connectionForUser(userId: string): Promise<GithubConnectionRow | null> {
+  const [row] = await db
+    .select()
+    .from(githubUserConnections)
+    .where(eq(githubUserConnections.userId, userId))
+    .limit(1);
+  if (!row) return null;
+  return {
+    user_id: row.userId,
+    github_user_id: row.githubUserId,
+    github_login: row.githubLogin,
+    access_token: row.accessToken,
+    refresh_token: row.refreshToken,
+    access_token_expires_at: row.accessTokenExpiresAt?.getTime() ?? null,
+    refresh_token_expires_at: row.refreshTokenExpiresAt?.getTime() ?? null,
+  };
 }
 
-export function getGithubConnectionStatus(userId: string): {
+export async function getGithubConnectionStatus(userId: string): Promise<{
   connected: boolean;
   githubLogin?: string;
-} {
-  const row = connectionForUser(userId);
+}> {
+  const row = await connectionForUser(userId);
   return row ? { connected: true, githubLogin: row.github_login } : { connected: false };
 }
 
@@ -438,7 +420,7 @@ async function refreshGithubUserToken(row: GithubConnectionRow): Promise<string>
       "Your GitHub connection expired. Connect GitHub again.",
     );
   }
-  const { clientId, clientSecret } = githubOauthCredentials();
+  const { clientId, clientSecret } = await githubOauthCredentials();
   const token = await exchangeToken(
     new URLSearchParams({
       client_id: clientId,
@@ -448,26 +430,20 @@ async function refreshGithubUserToken(row: GithubConnectionRow): Promise<string>
     }),
   );
   const now = Date.now();
-  rawSqlite
-    .prepare(
-      `UPDATE github_user_connections
-          SET access_token = ?,
-              refresh_token = ?,
-              access_token_expires_at = ?,
-              refresh_token_expires_at = ?,
-              updated_at = ?
-        WHERE user_id = ?`,
-    )
-    .run(
-      encryptSecret(token.access_token!),
-      token.refresh_token ? encryptSecret(token.refresh_token) : row.refresh_token,
-      tokenExpiry(now, token.expires_in),
-      token.refresh_token
+  await db
+    .update(githubUserConnections)
+    .set({
+      accessToken: encryptSecret(token.access_token!),
+      refreshToken: token.refresh_token ? encryptSecret(token.refresh_token) : row.refresh_token,
+      accessTokenExpiresAt: tokenExpiry(now, token.expires_in),
+      refreshTokenExpiresAt: token.refresh_token
         ? tokenExpiry(now, token.refresh_token_expires_in)
-        : row.refresh_token_expires_at,
-      now,
-      row.user_id,
-    );
+        : row.refresh_token_expires_at === null
+          ? null
+          : new Date(row.refresh_token_expires_at),
+      updatedAt: new Date(now),
+    })
+    .where(eq(githubUserConnections.userId, row.user_id));
   return token.access_token!;
 }
 
@@ -475,7 +451,7 @@ export async function getGithubUserAccessToken(userId: string): Promise<string> 
   if (githubAppResetting || disconnectingUsers.has(userId) || connectingUsers.has(userId)) {
     throw new GithubConnectionRequiredError("Your GitHub connection is changing. Try again.");
   }
-  const row = connectionForUser(userId);
+  const row = await connectionForUser(userId);
   if (!row) throw new GithubConnectionRequiredError();
   if (
     row.access_token_expires_at === null ||
@@ -509,9 +485,9 @@ async function performGithubDisconnect(userId: string): Promise<void> {
     const refresh = tokenRefreshes.get(userId);
     if (refresh) await refresh.catch(() => undefined);
 
-    const row = connectionForUser(userId);
+    const row = await connectionForUser(userId);
     if (row) {
-      const { clientId, clientSecret } = githubOauthCredentials();
+      const { clientId, clientSecret } = await githubOauthCredentials();
       // GitHub's grant-deletion endpoint requires a valid access token. Refresh
       // an expired or near-expiry token while disconnectingUsers blocks new
       // token readers/reconnects and after any previous refresh has settled.
@@ -546,10 +522,12 @@ async function performGithubDisconnect(userId: string): Promise<void> {
     // Keep the local connection when GitHub is unavailable so the user can
     // retry the revocation. Deleting locally first would strand a still-valid
     // remote grant and its refresh token.
-    rawSqlite.transaction(() => {
-      rawSqlite.prepare("DELETE FROM github_oauth_states WHERE user_id = ?").run(userId);
-      rawSqlite.prepare("DELETE FROM github_user_connections WHERE user_id = ?").run(userId);
-    })();
+    await db.transaction(async (transaction) => {
+      await transaction.delete(githubOauthStates).where(eq(githubOauthStates.userId, userId));
+      await transaction
+        .delete(githubUserConnections)
+        .where(eq(githubUserConnections.userId, userId));
+    });
   } finally {
     disconnectingUsers.delete(userId);
   }
@@ -567,7 +545,7 @@ export function disconnectGithubUser(userId: string): Promise<void> {
   return disconnect;
 }
 
-async function performGithubAppReset(revokeRemote: boolean, finalize: () => void): Promise<void> {
+async function performGithubAppReset(revokeRemote: boolean, finalize: () => void | Promise<void>): Promise<void> {
   githubAppResetting = true;
   try {
     // Let exchanges that started before the reset settle. New exchanges and
@@ -577,10 +555,8 @@ async function performGithubAppReset(revokeRemote: boolean, finalize: () => void
     );
 
     const userIds = (
-      rawSqlite.prepare("SELECT user_id FROM github_user_connections").all() as Array<{
-        user_id: string;
-      }>
-    ).map((row) => row.user_id);
+      await db.select({ userId: githubUserConnections.userId }).from(githubUserConnections)
+    ).map((row) => row.userId);
 
     if (revokeRemote) {
       // Revoke every grant while the old client secret still exists. If
@@ -592,20 +568,20 @@ async function performGithubAppReset(revokeRemote: boolean, finalize: () => void
     } else {
       // The App itself is confirmed deleted remotely, so its grants are
       // already unusable and only stale local state needs invalidation.
-      rawSqlite.transaction(() => {
-        rawSqlite.prepare("DELETE FROM github_oauth_states").run();
-        rawSqlite.prepare("DELETE FROM github_user_connections").run();
-      })();
+      await db.transaction(async (transaction) => {
+        await transaction.delete(githubOauthStates);
+        await transaction.delete(githubUserConnections);
+      });
     }
 
-    rawSqlite.prepare("DELETE FROM github_oauth_states").run();
-    finalize();
+    await db.delete(githubOauthStates);
+    await finalize();
   } finally {
     githubAppResetting = false;
   }
 }
 
-function resetGithubUserConnections(revokeRemote: boolean, finalize: () => void): Promise<void> {
+function resetGithubUserConnections(revokeRemote: boolean, finalize: () => void | Promise<void>): Promise<void> {
   if (githubAppReset) return githubAppReset;
   const reset = performGithubAppReset(revokeRemote, finalize);
   githubAppReset = reset;
@@ -617,12 +593,12 @@ function resetGithubUserConnections(revokeRemote: boolean, finalize: () => void)
 }
 
 /** Revoke every user grant, then atomically finalize the App reset locally. */
-export function disconnectAllGithubUsers(finalize: () => void): Promise<void> {
+export function disconnectAllGithubUsers(finalize: () => void | Promise<void>): Promise<void> {
   return resetGithubUserConnections(true, finalize);
 }
 
 /** Clear stale local grants after GitHub confirms that the App is gone. */
-export function invalidateAllGithubUsers(finalize: () => void): Promise<void> {
+export function invalidateAllGithubUsers(finalize: () => void | Promise<void>): Promise<void> {
   return resetGithubUserConnections(false, finalize);
 }
 

@@ -78,11 +78,11 @@ function repositoryRequestError(c: Context<{ Variables: Variables }>, error: unk
   return null;
 }
 
-function oauthCallbackConfiguration(c: Context<{ Variables: Variables }>) {
+async function oauthCallbackConfiguration(c: Context<{ Variables: Variables }>) {
   const callbackUrl = `${originFromRequest(c)}/api/github/connect/callback`;
   const configuredCallback =
     process.env.GITHUB_APP_OAUTH_CALLBACK_URL?.trim() ||
-    getInstanceSetting("GITHUB_APP_OAUTH_CALLBACK_URL");
+    await getInstanceSetting("GITHUB_APP_OAUTH_CALLBACK_URL");
   return {
     callbackUrl,
     configured: configuredCallback === callbackUrl,
@@ -126,9 +126,9 @@ export const githubRouter = new Hono<{ Variables: Variables }>()
   .get("/connection", async (c) => {
     const r = await requireUser(c);
     if ("error" in r) return r.error;
-    const status = getGithubConnectionStatus(r.user.id);
-    const slug = getGithubAppCredentials()?.slug;
-    const callback = oauthCallbackConfiguration(c);
+    const status = await getGithubConnectionStatus(r.user.id);
+    const slug = (await getGithubAppCredentials())?.slug;
+    const callback = await oauthCallbackConfiguration(c);
     return c.json({
       ...status,
       oauthCallbackConfigured: callback.configured,
@@ -141,16 +141,16 @@ export const githubRouter = new Hono<{ Variables: Variables }>()
   .get("/connect/start", async (c) => {
     const r = await requireUser(c);
     if ("error" in r) return r.error;
-    const creds = getGithubAppCredentials();
+    const creds = await getGithubAppCredentials();
     if (!creds?.clientId || !creds.clientSecret) {
       return c.json({ error: "Quillra GitHub App OAuth is not configured." }, 503);
     }
-    const callback = oauthCallbackConfiguration(c);
+    const callback = await oauthCallbackConfiguration(c);
     if (!callback.configured) {
       return callbackMigrationResponse(c, callback.callbackUrl, creds.slug);
     }
     const redirectUri = callback.callbackUrl;
-    const flow = issueGithubOauthState(r.user.id, c.req.query("returnTo"));
+    const flow = await issueGithubOauthState(r.user.id, c.req.query("returnTo"));
     const authorize = new URL("https://github.com/login/oauth/authorize");
     authorize.searchParams.set("client_id", creds.clientId);
     authorize.searchParams.set("redirect_uri", redirectUri);
@@ -163,7 +163,7 @@ export const githubRouter = new Hono<{ Variables: Variables }>()
     const r = await requireUser(c);
     if ("error" in r) return r.error;
     const state = c.req.query("state") ?? "";
-    const flow = consumeGithubOauthState(r.user.id, state);
+    const flow = await consumeGithubOauthState(r.user.id, state);
     if (!flow) return c.json({ error: "Invalid or expired GitHub OAuth state." }, 400);
     const oauthError = c.req.query("error");
     if (oauthError) {

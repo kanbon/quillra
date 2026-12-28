@@ -2,7 +2,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import { simpleGit } from "simple-git";
-import { rawSqlite } from "../db/index.js";
+import { eq } from "drizzle-orm";
+import { projects } from "../db/app-schema.js";
+import { db } from "../db/index.js";
 import { ensureProjectDirectory, ensureProjectGitExclude } from "../lib/project-files.js";
 import { createSafeChildEnv } from "./child-process-env.js";
 import { dependencyInstallFingerprint } from "./dependency-fingerprint.js";
@@ -151,19 +153,24 @@ export function projectRepoPath(projectId: string): string {
   return path.join(projectWorkspacePath(projectId), "repo");
 }
 
-function projectFence(projectId: string, expectedBindingGeneration?: number): E2BProjectFence {
+async function projectFence(
+  projectId: string,
+  expectedBindingGeneration?: number,
+): Promise<E2BProjectFence> {
   if (expectedBindingGeneration !== undefined) {
     return { projectId, githubBindingGeneration: expectedBindingGeneration };
   }
-  const row = rawSqlite
-    .prepare("SELECT github_binding_generation FROM projects WHERE id = ?")
-    .get(projectId) as { github_binding_generation: number } | undefined;
+  const [row] = await db
+    .select({ githubBindingGeneration: projects.githubBindingGeneration })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
   if (!row) throw new Error("Project not found");
-  return { projectId, githubBindingGeneration: row.github_binding_generation };
+  return { projectId, githubBindingGeneration: row.githubBindingGeneration };
 }
 
-function assertCurrentProjectFence(fence: E2BProjectFence): void {
-  const current = projectFence(fence.projectId);
+async function assertCurrentProjectFence(fence: E2BProjectFence): Promise<void> {
+  const current = await projectFence(fence.projectId);
   if (current.githubBindingGeneration !== fence.githubBindingGeneration) {
     throw new E2BProjectFenceError();
   }
@@ -524,7 +531,7 @@ async function runFiniteProjectCommandWithLockHeld(
   command: string,
   options: FiniteProjectCommandOptions = {},
 ): Promise<E2BCommandResult> {
-  const fence = projectFence(projectId, options.expectedBindingGeneration);
+  const fence = await projectFence(projectId, options.expectedBindingGeneration);
   const setupCommand = options.ensureDependencies ? packageInstallCommand(repoPath) : null;
   const packageManager = setupCommand ? resolvePackageManager(repoPath) : null;
   const setupCacheKey =
@@ -799,7 +806,7 @@ export async function destroyProjectExecution(
   expectedBindingGeneration: number,
 ): Promise<void> {
   await stopPreviewAndWait(projectId, expectedBindingGeneration);
-  await getDefaultE2BRuntime().destroyProject(projectFence(projectId, expectedBindingGeneration));
+  await getDefaultE2BRuntime().destroyProject(await projectFence(projectId, expectedBindingGeneration));
   activePreviewLaunches.delete(projectId);
   previewProcesses.delete(projectId);
   lastPreviewExits.delete(projectId);
@@ -933,7 +940,7 @@ export async function clearProjectRepoClone(
     await stopPreviewAndWait(projectId);
     await (previewStartQueues.get(projectId) ?? Promise.resolve());
     await stopPreviewAndWait(projectId);
-    await getDefaultE2BRuntime().destroyProject(projectFence(projectId));
+    await getDefaultE2BRuntime().destroyProject(await projectFence(projectId));
     await withRepoLock(projectId, async () => {
       await removeManagedProjectPath(projectRepoPath(projectId));
       await afterClear?.();
@@ -966,7 +973,7 @@ export async function reinstallProjectDependencies(
     await withRepoLock(projectId, async () => {
       const dir = projectRepoPath(projectId);
       if (!fs.existsSync(dir)) throw new Error("Workspace not cloned");
-      const fence = projectFence(projectId);
+      const fence = await projectFence(projectId);
       await getDefaultE2BRuntime().destroyProject(fence);
       await installDependenciesWithRunner(
         dir,
@@ -1314,7 +1321,7 @@ async function stopPreviewAndWait(
   options: { preserveStatusReservation?: boolean } = {},
 ): Promise<void> {
   if (expectedBindingGeneration !== undefined) {
-    assertCurrentProjectFence({
+    await assertCurrentProjectFence({
       projectId,
       githubBindingGeneration: expectedBindingGeneration,
     });
@@ -1352,7 +1359,7 @@ async function stopPreviewAndWait(
   const termination = (async () => {
     let fence: E2BProjectFence | null = null;
     try {
-      fence = projectFence(
+      fence = await projectFence(
         projectId,
         expectedBindingGeneration ?? process?.githubBindingGeneration,
       );
@@ -1394,12 +1401,12 @@ async function startDevPreviewNow(
   const previous = previewProcesses.get(projectId);
   const previousGeneration = expectedBindingGeneration ?? previous?.githubBindingGeneration;
   if (previousGeneration !== undefined) {
-    assertCurrentProjectFence({
+    await assertCurrentProjectFence({
       projectId,
       githubBindingGeneration: previousGeneration,
     });
   }
-  const fence = projectFence(projectId, previousGeneration);
+  const fence = await projectFence(projectId, previousGeneration);
   // Abort only an unfinished start for this exact repository binding. This is
   // a local controller operation: it does not reconnect to E2B or stop a
   // sandbox, and lets the replacement avoid waiting behind a long setup.

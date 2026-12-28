@@ -70,16 +70,16 @@ function normalizeTemplateId(value: string | null | undefined): string | undefin
   return trimmed || undefined;
 }
 
-export function getE2bConfigurationStatus(): E2bConfigurationStatus {
-  const setupStatus = getSetupStatus();
+export async function getE2bConfigurationStatus(): Promise<E2bConfigurationStatus> {
+  const setupStatus = await getSetupStatus();
   const key = setupStatus.values.E2B_API_KEY ?? { set: false, source: "none" as const };
-  const enabled = getInstanceSetting("E2B_ENABLED") === "true";
-  const verifiedAt = getInstanceSetting("E2B_VERIFIED_AT");
+  const enabled = await getInstanceSetting("E2B_ENABLED") === "true";
+  const verifiedAt = await getInstanceSetting("E2B_VERIFIED_AT");
   return {
     configured: key.set,
     enabled: key.set && enabled,
     source: key.source,
-    templateId: getInstanceSetting("E2B_TEMPLATE_ID") ?? null,
+    templateId: await getInstanceSetting("E2B_TEMPLATE_ID") ?? null,
     verifiedAt: verifiedAt && !Number.isNaN(Date.parse(verifiedAt)) ? verifiedAt : null,
   };
 }
@@ -90,7 +90,7 @@ export function configureE2b(input: {
 }): Promise<{ status: E2bConfigurationStatus; verification: E2bVerificationReport }> {
   return serializeMutation(async () => {
     const providedApiKey = input.apiKey?.trim() || undefined;
-    const existingApiKey = getInstanceSetting("E2B_API_KEY");
+    const existingApiKey = await getInstanceSetting("E2B_API_KEY");
     const apiKey = providedApiKey ?? existingApiKey;
     if (!apiKey) {
       throw new E2bConfigurationError(
@@ -99,7 +99,7 @@ export function configureE2b(input: {
       );
     }
 
-    const existingTemplateId = normalizeTemplateId(getInstanceSetting("E2B_TEMPLATE_ID"));
+    const existingTemplateId = normalizeTemplateId(await getInstanceSetting("E2B_TEMPLATE_ID"));
     const templateId =
       input.templateId === undefined ? existingTemplateId : normalizeTemplateId(input.templateId);
 
@@ -118,12 +118,12 @@ export function configureE2b(input: {
       );
     }
 
-    const wasEnabled = getInstanceSetting("E2B_ENABLED") === "true";
+    const wasEnabled = await getInstanceSetting("E2B_ENABLED") === "true";
     const configurationChanged =
       Boolean(providedApiKey && providedApiKey !== existingApiKey) ||
       templateId !== existingTemplateId;
-    const commit = () => {
-      setInstanceSettingsAtomically([
+    const commit = async () => {
+      await setInstanceSettingsAtomically([
         ...(providedApiKey ? ([{ key: "E2B_API_KEY", value: providedApiKey }] as const) : []),
         { key: "E2B_TEMPLATE_ID", value: templateId ?? null },
         { key: "E2B_ENABLED", value: "true" },
@@ -167,16 +167,16 @@ export function configureE2b(input: {
       commit();
     }
 
-    return { status: getE2bConfigurationStatus(), verification };
+    return { status: await getE2bConfigurationStatus(), verification };
   });
 }
 
 export function resetE2b(): Promise<E2bConfigurationStatus> {
   return serializeMutation(async () => {
-    const apiKey = getInstanceSetting("E2B_API_KEY");
-    const enabled = getInstanceSetting("E2B_ENABLED") === "true";
-    const commit = () => {
-      setInstanceSettingsAtomically([
+    const apiKey = await getInstanceSetting("E2B_API_KEY");
+    const enabled = await getInstanceSetting("E2B_ENABLED") === "true";
+    const commit = async () => {
+      await setInstanceSettingsAtomically([
         { key: "E2B_ENABLED", value: "false" },
         { key: "E2B_API_KEY", value: null },
         { key: "E2B_TEMPLATE_ID", value: null },

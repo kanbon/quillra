@@ -1,13 +1,14 @@
-import { relations, sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { relations } from "drizzle-orm";
+import { boolean, index, pgTable, text } from "drizzle-orm/pg-core";
+import { timestampMs } from "./columns.js";
 
 export type InstanceRole = "owner" | "member";
 
-export const user = sqliteTable("user", {
+export const user = pgTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
-  emailVerified: integer("emailVerified", { mode: "boolean" }).default(false).notNull(),
+  emailVerified: boolean("emailVerified").default(false).notNull(),
   image: text("image"),
   instanceRole: text("instance_role").$type<InstanceRole>(),
   /** UI language preference, e.g. "en" / "de" */
@@ -15,28 +16,28 @@ export const user = sqliteTable("user", {
   /** When truthy, the monthly usage report scheduler emails this user a
    *  summary of their site's usage on the 1st of every month. Opt-in;
    *  operators flip it on per client for weiterverrechnung. */
-  monthlyUsageReportsEnabled: integer("monthly_usage_reports_enabled", { mode: "boolean" })
+  monthlyUsageReportsEnabled: boolean("monthly_usage_reports_enabled")
     .default(false)
     .notNull(),
-  createdAt: integer("createdAt", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  createdAt: timestampMs("createdAt")
+    .defaultNow()
     .notNull(),
-  updatedAt: integer("updatedAt", { mode: "timestamp_ms" })
-    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+  updatedAt: timestampMs("updatedAt")
+    .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
 });
 
-export const session = sqliteTable(
+export const session = pgTable(
   "session",
   {
     id: text("id").primaryKey(),
-    expiresAt: integer("expiresAt", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: timestampMs("expiresAt").notNull(),
     token: text("token").notNull().unique(),
-    createdAt: integer("createdAt", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("createdAt")
+      .defaultNow()
       .notNull(),
-    updatedAt: integer("updatedAt", { mode: "timestamp_ms" })
+    updatedAt: timestampMs("updatedAt")
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
     ipAddress: text("ipAddress"),
@@ -48,7 +49,7 @@ export const session = sqliteTable(
   (table) => [index("session_userId_idx").on(table.userId)],
 );
 
-export const account = sqliteTable(
+export const account = pgTable(
   "account",
   {
     id: text("id").primaryKey(),
@@ -60,36 +61,32 @@ export const account = sqliteTable(
     accessToken: text("accessToken"),
     refreshToken: text("refreshToken"),
     idToken: text("idToken"),
-    accessTokenExpiresAt: integer("accessTokenExpiresAt", {
-      mode: "timestamp_ms",
-    }),
-    refreshTokenExpiresAt: integer("refreshTokenExpiresAt", {
-      mode: "timestamp_ms",
-    }),
+    accessTokenExpiresAt: timestampMs("accessTokenExpiresAt"),
+    refreshTokenExpiresAt: timestampMs("refreshTokenExpiresAt"),
     scope: text("scope"),
     password: text("password"),
-    createdAt: integer("createdAt", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    createdAt: timestampMs("createdAt")
+      .defaultNow()
       .notNull(),
-    updatedAt: integer("updatedAt", { mode: "timestamp_ms" })
+    updatedAt: timestampMs("updatedAt")
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
   },
   (table) => [index("account_userId_idx").on(table.userId)],
 );
 
-export const verification = sqliteTable(
+export const verification = pgTable(
   "verification",
   {
     id: text("id").primaryKey(),
     identifier: text("identifier").notNull(),
     value: text("value").notNull(),
-    expiresAt: integer("expiresAt", { mode: "timestamp_ms" }).notNull(),
-    createdAt: integer("createdAt", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    expiresAt: timestampMs("expiresAt").notNull(),
+    createdAt: timestampMs("createdAt")
+      .defaultNow()
       .notNull(),
-    updatedAt: integer("updatedAt", { mode: "timestamp_ms" })
-      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    updatedAt: timestampMs("updatedAt")
+      .defaultNow()
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
   },

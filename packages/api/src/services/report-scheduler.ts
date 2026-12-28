@@ -9,11 +9,11 @@
  * the 2nd still sends March's report; monthly-exact cron would miss it.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import cron, { type ScheduledTask } from "node-cron";
 import { usageReportsSent } from "../db/app-schema.js";
 import { user } from "../db/auth-schema.js";
-import { db, rawSqlite } from "../db/index.js";
+import { db } from "../db/index.js";
 import { renderBrandedEmail } from "./email-template.js";
 import { getInstanceSetting } from "./instance-settings.js";
 import { isMailerEnabled, sendEmail } from "./mailer.js";
@@ -39,24 +39,28 @@ type ReportRow = {
   costUsd: number;
 };
 
-function buildReportRows(userId: string, fromMs: number, untilMs: number): ReportRow[] {
-  return rawSqlite
-    .prepare(
-      `SELECT
-         COALESCE(p.name, '(deleted project)') AS project_name,
-         COUNT(*) AS runs,
-         COALESCE(SUM(CAST(ar.cost_usd AS REAL)), 0) AS cost_usd
-       FROM agent_runs ar
-       LEFT JOIN projects p ON p.id = ar.project_id
-       WHERE ar.user_id = ? AND ar.created_at >= ? AND ar.created_at < ?
-       GROUP BY ar.project_id
-       ORDER BY cost_usd DESC`,
-    )
-    .all(userId, fromMs, untilMs)
-    .map((r) => {
-      const row = r as { project_name: string; runs: number; cost_usd: number };
-      return { projectName: row.project_name, runs: row.runs, costUsd: row.cost_usd };
-    });
+async function buildReportRows(
+  userId: string,
+  fromMs: number,
+  untilMs: number,
+): Promise<ReportRow[]> {
+  const result = await db.execute<{ project_name: string; runs: number; cost_usd: number }>(sql`
+    SELECT
+      coalesce(p.name, '(deleted project)') AS project_name,
+      count(*)::int AS runs,
+      coalesce(sum(ar.cost_usd::double precision), 0)::double precision AS cost_usd
+    FROM agent_runs ar
+    LEFT JOIN projects p ON p.id = ar.project_id
+    WHERE ar.user_id = ${userId}
+      AND ar.created_at >= ${new Date(fromMs)}
+      AND ar.created_at < ${new Date(untilMs)}
+    GROUP BY ar.project_id, p.name
+    ORDER BY cost_usd DESC`);
+  return result.rows.map((row) => ({
+    projectName: row.project_name,
+    runs: row.runs,
+    costUsd: row.cost_usd,
+  }));
 }
 
 function formatUsd(n: number): string {
@@ -79,7 +83,7 @@ async function sendOneUserReport(
   ymd: string,
 ): Promise<boolean> {
   const { fromMs, untilMs, monthLabel } = ymdToRange(ymd);
-  const rows = buildReportRows(userId, fromMs, untilMs);
+  const rows = await buildReportRows(userId, fromMs, untilMs);
   if (rows.length === 0) {
     // Nothing happened for this user last month. Still mark as "sent"
     // so we don't re-check forever; no email goes out.
@@ -92,9 +96,9 @@ async function sendOneUserReport(
   }
   const totalCost = rows.reduce((s, r) => s + r.costUsd, 0);
   const totalRuns = rows.reduce((s, r) => s + r.runs, 0);
-  const org = getInstanceSetting("INSTANCE_NAME") || "Quillra";
+  const org = await getInstanceSetting("INSTANCE_NAME") || "Quillra";
 
-  const { html, text } = renderBrandedEmail({
+  const { html, text } = await renderBrandedEmail({
     title: `Your ${monthLabel} usage report`,
     preheader: `${totalRuns} tasks across ${rows.length} site${rows.length === 1 ? "" : "s"} · ${formatUsd(totalCost)}`,
     body: {
@@ -139,7 +143,7 @@ export async function reconcileMonthlyReports(): Promise<{
   mailerDisabled: boolean;
 }> {
   const targetMonth = previousMonthYmd();
-  if (!isMailerEnabled()) {
+  if (!await isMailerEnabled()) {
     console.warn("[reports] mailer disabled, skipping reconcile for", targetMonth);
     return { targetMonth, candidates: 0, sent: 0, skipped: 0, mailerDisabled: true };
   }
@@ -154,10 +158,11 @@ export async function reconcileMonthlyReports(): Promise<{
 
   const alreadySent = new Set(
     (
-      rawSqlite
-        .prepare("SELECT user_id FROM usage_reports_sent WHERE month_ymd = ?")
-        .all(targetMonth) as { user_id: string }[]
-    ).map((r) => r.user_id),
+      await db
+        .select({ userId: usageReportsSent.userId })
+        .from(usageReportsSent)
+        .where(eq(usageReportsSent.monthYmd, targetMonth))
+    ).map((r) => r.userId),
   );
 
   let sent = 0;

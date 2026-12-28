@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { user } from "../../db/auth-schema.js";
-import { db, rawSqlite } from "../../db/index.js";
-import { chatEvents, conversations, messages } from "../../db/schema.js";
+import { db } from "../../db/index.js";
+import { agentRuns, chatEvents, conversations, messages } from "../../db/schema.js";
 import { type Variables, memberForProject, requireUser } from "./shared.js";
 
 function parseEventPayload(payload: string | null): Record<string, unknown> | null {
@@ -247,12 +247,11 @@ export const chatRouter = new Hono<{ Variables: Variables }>()
     if (!conv || (m.role === "client" && conv.createdByUserId !== r.user.id)) {
       return c.json({ error: "Not found" }, 404);
     }
-    const row = rawSqlite
-      .prepare(
-        `SELECT COALESCE(SUM(CAST(cost_usd AS REAL)), 0) as total
-           FROM agent_runs
-           WHERE conversation_id = ? AND project_id = ?`,
-      )
-      .get(convId, projectId) as { total: number } | undefined;
+    const [row] = await db
+      .select({
+        total: sql<number>`coalesce(sum(${agentRuns.costUsd}::double precision), 0)::double precision`,
+      })
+      .from(agentRuns)
+      .where(and(eq(agentRuns.conversationId, convId), eq(agentRuns.projectId, projectId)));
     return c.json({ totalCostUsd: row?.total ?? 0 });
   });

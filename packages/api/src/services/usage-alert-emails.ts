@@ -31,12 +31,12 @@ export async function sendWarnAlert(opts: {
   hardUsd: number | null;
   monthLabel: string;
 }): Promise<void> {
-  if (!isMailerEnabled()) {
+  if (!await isMailerEnabled()) {
     console.warn("[usage-alerts] mailer disabled, skipping warn email for", opts.who.email);
     return;
   }
-  const org = getOrganizationInfo();
-  const { html, text } = renderBrandedEmail({
+  const org = await getOrganizationInfo();
+  const { html, text } = await renderBrandedEmail({
     title: `Usage warning · ${opts.who.name}`,
     preheader: `${opts.who.name} crossed ${formatUsd(opts.warnUsd)} in ${opts.monthLabel}.`,
     body: {
@@ -75,12 +75,12 @@ export async function sendHardCapAlert(opts: {
   hardUsd: number;
   monthLabel: string;
 }): Promise<void> {
-  if (!isMailerEnabled()) {
+  if (!await isMailerEnabled()) {
     console.warn("[usage-alerts] mailer disabled, skipping cap email for", opts.who.email);
     return;
   }
-  const org = getOrganizationInfo();
-  const { html, text } = renderBrandedEmail({
+  const org = await getOrganizationInfo();
+  const { html, text } = await renderBrandedEmail({
     title: `Usage cap reached · ${opts.who.name}`,
     preheader: `${opts.who.name} hit the ${formatUsd(opts.hardUsd)} cap in ${opts.monthLabel}.`,
     body: {

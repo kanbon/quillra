@@ -6,7 +6,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 
 export const auth = betterAuth({
   database: drizzleAdapter({} as never, {
-    provider: "sqlite",
+    provider: "pg",
     camelCase: true,
   }),
   emailAndPassword: { enabled: false },
