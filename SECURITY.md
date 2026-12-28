@@ -73,6 +73,15 @@ the E2B account and API key, review any custom template, keep Quillra's data
 volume private, and keep the Docker socket and host filesystem out of the
 control-plane container.
 
+## Member drafts
+
+Each project member works in a private draft with its own working copy,
+sandbox and preview. A member cannot read, preview, publish or discard another
+member's unpublished changes. A preview is opened only for the member who owns
+the draft, and only while they belong to the project; removing a member revokes
+their preview and deletes their draft. Published work is shared through the
+project branch on GitHub, which every member's publish merges into.
+
 ## Role boundaries and unreviewed code
 
 Editors and clients can change a site's pages, components and styles through

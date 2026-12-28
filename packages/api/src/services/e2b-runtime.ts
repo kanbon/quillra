@@ -26,6 +26,7 @@ import {
   syncLocalWorkspaceToE2B,
 } from "./e2b-workspace-sync.js";
 import { getInstanceSetting } from "./instance-settings.js";
+import { workspaceProjectId } from "./member-workspace.js";
 import { unregisterPreviewUpstream } from "./preview-upstream.js";
 
 const DEFAULT_TEMPLATE_ID = "base";
@@ -157,8 +158,11 @@ async function readRuntimeConfig(): Promise<E2BRuntimeConfig> {
   };
 }
 
+// Rows are keyed by workspace id. The runtime calls that key `projectId` and
+// never looks inside it; only this store knows that it can name one member's
+// draft, and resolves the owning project for the binding fence.
 const sandboxRecordColumns = {
-  projectId: projectSandboxes.projectId,
+  projectId: projectSandboxes.workspaceId,
   sandboxId: projectSandboxes.sandboxId,
   githubBindingGeneration: projectSandboxes.githubBindingGeneration,
   templateId: projectSandboxes.templateId,
@@ -171,18 +175,18 @@ export class DatabaseE2BProjectSandboxStore implements E2BProjectSandboxStore {
     const [row] = await db
       .select({ githubBindingGeneration: projects.githubBindingGeneration })
       .from(projects)
-      .where(eq(projects.id, fence.projectId))
+      .where(eq(projects.id, workspaceProjectId(fence.projectId)))
       .limit(1);
     if (!row || row.githubBindingGeneration !== fence.githubBindingGeneration) {
       throw new E2BProjectFenceError();
     }
   }
 
-  async get(projectId: string): Promise<E2BProjectSandboxRecord | null> {
+  async get(workspaceId: string): Promise<E2BProjectSandboxRecord | null> {
     const [row] = await db
       .select(sandboxRecordColumns)
       .from(projectSandboxes)
-      .where(eq(projectSandboxes.projectId, projectId))
+      .where(eq(projectSandboxes.workspaceId, workspaceId))
       .limit(1);
     return row ?? null;
   }
@@ -191,29 +195,32 @@ export class DatabaseE2BProjectSandboxStore implements E2BProjectSandboxStore {
     return db
       .select(sandboxRecordColumns)
       .from(projectSandboxes)
-      .orderBy(projectSandboxes.projectId);
+      .orderBy(projectSandboxes.workspaceId);
   }
 
   async save(record: E2BProjectSandboxRecord): Promise<void> {
     const now = new Date();
+    const values = {
+      sandboxId: record.sandboxId,
+      githubBindingGeneration: record.githubBindingGeneration,
+      templateId: record.templateId,
+      previewPid: record.previewPid,
+      previewPort: record.previewPort,
+      updatedAt: now,
+    };
     await db
       .insert(projectSandboxes)
-      .values({ ...record, createdAt: now, updatedAt: now })
-      .onConflictDoUpdate({
-        target: projectSandboxes.projectId,
-        set: {
-          sandboxId: record.sandboxId,
-          githubBindingGeneration: record.githubBindingGeneration,
-          templateId: record.templateId,
-          previewPid: record.previewPid,
-          previewPort: record.previewPort,
-          updatedAt: now,
-        },
-      });
+      .values({
+        workspaceId: record.projectId,
+        projectId: workspaceProjectId(record.projectId),
+        ...values,
+        createdAt: now,
+      })
+      .onConflictDoUpdate({ target: projectSandboxes.workspaceId, set: values });
   }
 
   async setPreview(
-    projectId: string,
+    workspaceId: string,
     sandboxId: string,
     preview: { pid: number; port: number } | null,
   ): Promise<void> {
@@ -225,20 +232,23 @@ export class DatabaseE2BProjectSandboxStore implements E2BProjectSandboxStore {
         updatedAt: new Date(),
       })
       .where(
-        and(eq(projectSandboxes.projectId, projectId), eq(projectSandboxes.sandboxId, sandboxId)),
+        and(
+          eq(projectSandboxes.workspaceId, workspaceId),
+          eq(projectSandboxes.sandboxId, sandboxId),
+        ),
       );
   }
 
-  async delete(projectId: string, sandboxId?: string): Promise<void> {
+  async delete(workspaceId: string, sandboxId?: string): Promise<void> {
     await db
       .delete(projectSandboxes)
       .where(
         sandboxId
           ? and(
-              eq(projectSandboxes.projectId, projectId),
+              eq(projectSandboxes.workspaceId, workspaceId),
               eq(projectSandboxes.sandboxId, sandboxId),
             )
-          : eq(projectSandboxes.projectId, projectId),
+          : eq(projectSandboxes.workspaceId, workspaceId),
       );
   }
 }

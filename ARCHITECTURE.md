@@ -135,9 +135,9 @@ through it:
 
 1. Authenticate the connection (team, Better Auth, or client session).
 2. Check the user is a member of this project.
-3. Clone or update the project's credential-free local working copy.
+3. Clone or update the member's private, credential-free draft of the project.
 4. Check if the user is already over their spend cap.
-5. Synchronize project files into that project's E2B sandbox.
+5. Synchronize the draft's files into that draft's E2B sandbox.
 6. Run the agent with `runProjectAgent(...)`. Local file tools remain
    role-scoped; approved shell tools execute through E2B.
 7. Synchronize allowed file changes back to the control-plane working copy and
@@ -176,11 +176,32 @@ by `user.instanceRole = "owner"`.
 
 ### Workspace model
 
-Every project has exactly one credential-free clone on persistent control-plane
-storage under `$WORKSPACE_DIR/<projectId>/` (default:
-`packages/api/data/workspaces/<projectId>/`). This working copy is where
-Quillra's hardened file tools and Git operations run. Repository-defined
-executables never run there.
+Every project member edits in a private draft. A draft is a credential-free
+clone on persistent control-plane storage under
+`$WORKSPACE_DIR/<projectId>/members/<userId>/repo` (default root:
+`packages/api/data/workspaces/`), with its own E2B sandbox and its own live
+preview. This working copy is where Quillra's hardened file tools and Git
+operations run. Repository-defined executables never run there.
+
+A draft is addressed by a workspace id, `<projectId>.<userId>`
+(`services/member-workspace.ts`). The workspace, sandbox and preview layers key
+their locks and state by that id and treat it as opaque, so two members can
+chat, preview and publish at the same time without seeing each other's
+unpublished work. Code that needs the project itself (database rows, GitHub
+tokens, membership) converts the id back to the project id. A bare project id
+names the whole project: deleting a project or rebinding its repository fans
+out to every draft, and removing a member deletes that member's draft.
+
+Publishing commits the member's draft, fetches the project branch, merges in
+whatever other members published meanwhile, and pushes. Changes to different
+parts of the site merge automatically. Overlapping changes go to the conflict
+resolver agent; when it cannot combine them, the merge is rolled back, nothing
+is pushed, and the draft stays as it was. Discarding resets only the member's
+own draft, so every role may do it.
+
+Instances that ran with one shared working copy per project keep their
+unpublished changes: the first member who opens the project takes the shared
+copy over as their draft.
 
 When a project needs command execution, installation, or preview, Quillra
 creates or reconnects to that project's E2B sandbox and mirrors the permitted

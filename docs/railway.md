@@ -4,7 +4,7 @@ Quillra runs as one long-lived Railway control-plane service. Railway builds the
 root `Dockerfile`; `railway.json` configures its healthcheck, restart policy,
 and deployment behavior. Repository-defined commands do not run in this
 container. Dependency installation, lifecycle scripts, agent-approved shell
-commands, and preview servers run in one isolated E2B sandbox per project.
+commands, and preview servers run in isolated E2B sandboxes, one per member draft of a project.
 
 Railway infrastructure still has to exist before that wizard can open. Quillra
 checks it at boot and exits with an actionable error instead of writing durable

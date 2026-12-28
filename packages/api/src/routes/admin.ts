@@ -33,6 +33,7 @@ import {
   setInstanceSetting,
 } from "../services/instance-settings.js";
 import { isMailerEnabled, sendEmail } from "../services/mailer.js";
+import { memberWorkspaceId } from "../services/member-workspace.js";
 import { revokePreviewCapability } from "../services/preview-capability.js";
 import { beginProjectWriterAuthorizationChange } from "../services/project-workspace-lifecycle.js";
 import { reconcileMonthlyReports } from "../services/report-scheduler.js";
@@ -44,6 +45,7 @@ import {
   setRolePrompt,
 } from "../services/role-prompts.js";
 import { getOwnerEmail, listUsageLimitRows, upsertUsageLimit } from "../services/usage-limits.js";
+import { removeMemberWorkspace } from "../services/workspace.js";
 
 type Variables = {
   user: SessionUser | null;
@@ -90,6 +92,17 @@ async function requireOwner(c: {
     return { error: c.json({ error: "Owner access required" }, 403) };
   }
   return { user: u };
+}
+
+/**
+ * A removed member's draft goes with them: revoke access to its preview right
+ * away, then remove the sandbox and working copy in the background.
+ */
+function discardMemberDraft(projectId: string, userId: string): void {
+  revokePreviewCapability(memberWorkspaceId(projectId, userId));
+  void removeMemberWorkspace(projectId, userId).catch((error) => {
+    console.warn(`[workspace] could not remove the draft of ${userId} in ${projectId}:`, error);
+  });
 }
 
 export const adminRouter = new Hono<{ Variables: Variables }>()
@@ -249,7 +262,7 @@ export const adminRouter = new Hono<{ Variables: Variables }>()
       }
       const deleted = await db.delete(user).where(eq(user.id, userId)).returning({ id: user.id });
       if (deleted.length > 0) {
-        for (const { projectId } of affectedProjects) revokePreviewCapability(projectId);
+        for (const { projectId } of affectedProjects) discardMemberDraft(projectId, userId);
       }
       return c.newResponse(null, 204);
     } finally {

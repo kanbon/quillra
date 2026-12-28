@@ -13,8 +13,10 @@ import { acceptProjectInviteToken } from "../lib/project-invites.js";
 import { getProjectBrand, projectBrandForEmail } from "../services/branding.js";
 import { renderInviteEmail } from "../services/email-templates.js";
 import { isMailerEnabled, sendEmail } from "../services/mailer.js";
+import { memberWorkspaceId } from "../services/member-workspace.js";
 import { revokePreviewCapability } from "../services/preview-capability.js";
 import { beginProjectWriterAuthorizationChange } from "../services/project-workspace-lifecycle.js";
+import { removeMemberWorkspace } from "../services/workspace.js";
 
 type Variables = {
   user: SessionUser | null;
@@ -40,6 +42,17 @@ async function requireProjectAdmin(userId: string, projectId: string) {
     .limit(1);
   if (!m || m.role !== "admin") return null;
   return m;
+}
+
+/**
+ * A removed member's draft goes with them: revoke access to its preview right
+ * away, then remove the sandbox and working copy in the background.
+ */
+function discardMemberDraft(projectId: string, userId: string): void {
+  revokePreviewCapability(memberWorkspaceId(projectId, userId));
+  void removeMemberWorkspace(projectId, userId).catch((error) => {
+    console.warn(`[workspace] could not remove the draft of ${userId} in ${projectId}:`, error);
+  });
 }
 
 export const teamRouter = new Hono<{ Variables: Variables }>()
@@ -288,7 +301,7 @@ export const teamRouter = new Hono<{ Variables: Variables }>()
     } finally {
       finishAuthorizationChange();
     }
-    if (deleted.length > 0) revokePreviewCapability(projectId);
+    if (deleted.length > 0) discardMemberDraft(projectId, target.userId);
     return c.newResponse(null, 204);
   })
   /** List pending (not-yet-accepted) invites for a project */

@@ -84,6 +84,7 @@ function projectParams(
     prompt: "Change the headline",
     role: "admin",
     projectId: "project-private-id",
+    workspaceId: "project-private-id",
     githubBindingGeneration: 1,
     userId: "user-private-id",
     authorizationEpoch: 0,

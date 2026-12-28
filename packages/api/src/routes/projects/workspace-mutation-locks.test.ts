@@ -138,6 +138,9 @@ async function createApp() {
   return app;
 }
 
+// Locks and Git operations are scoped to the requesting member's draft.
+const WORKSPACE_ID = "project-1.owner-1";
+
 describe("project workspace mutation locking", () => {
   it("writes uploads and deletes assets only while holding the project lock", async () => {
     const app = await createApp();
@@ -154,10 +157,16 @@ describe("project workspace mutation locking", () => {
     });
 
     expect(upload.status).toBe(200);
+    expect(workspaceMocks.ensureRepoCloned).toHaveBeenCalledWith(
+      WORKSPACE_ID,
+      "example/site",
+      "main",
+      { expectedBindingGeneration: 1 },
+    );
     expect(workspaceMocks.runInProjectLock).toHaveBeenCalledWith(
-      "project-1",
+      WORKSPACE_ID,
       expect.any(Function),
-      expect.objectContaining({ githubBindingGeneration: 1 }),
+      expect.objectContaining({ id: "project-1", githubBindingGeneration: 1 }),
     );
     expect(writeSpy).toHaveBeenCalled();
 
@@ -179,6 +188,9 @@ describe("project workspace mutation locking", () => {
 
     expect(deleted.status).toBe(200);
     expect(unlinkSpy).toHaveBeenCalledWith(canonicalAssetPath);
+    for (const call of workspaceMocks.runInProjectLock.mock.calls) {
+      expect(call[0]).toBe(WORKSPACE_ID);
+    }
     expect(fs.existsSync(assetPath)).toBe(false);
   });
 
@@ -275,9 +287,10 @@ describe("project workspace mutation locking", () => {
     expect(workspaceMocks.runInProjectLock).toHaveBeenCalledTimes(2);
     for (const call of workspaceMocks.runInProjectLock.mock.calls) {
       expect(call).toEqual([
-        "project-1",
+        WORKSPACE_ID,
         expect.any(Function),
         expect.objectContaining({
+          id: "project-1",
           githubInstallationId: "11",
           githubRepositoryId: "101",
           githubBindingGeneration: 1,
@@ -331,25 +344,37 @@ describe("project workspace mutation locking", () => {
     expect(discarded.status).toBe(200);
     expect(git.reset).toHaveBeenCalledWith(["--hard", "origin/main"]);
     expect(git.clean).toHaveBeenCalledWith("fd");
+    expect(workspaceMocks.authenticatedGitForProject).toHaveBeenCalledWith(
+      WORKSPACE_ID,
+      repoPath,
+      "example/site",
+    );
 
     const canceled = await app.request("/projects/project-1/cancel-migration", {
       method: "POST",
     });
     expect(canceled.status).toBe(200);
-    expect(workspaceMocks.projectRepoPath).toHaveBeenCalledWith("project-1");
+    expect(workspaceMocks.projectRepoPath).toHaveBeenCalledWith(WORKSPACE_ID);
 
     const published = await app.request("/projects/project-1/publish", {
       method: "POST",
     });
     expect(published.status).toBe(200);
     expect(workspaceMocks.pushToGitHub).toHaveBeenCalledWith(
-      "project-1",
+      WORKSPACE_ID,
       repoPath,
       "main",
       "example/site",
       { name: "Owner", email: "owner@example.com" },
       "Update the project page",
+      expect.any(Function),
     );
     expect(workspaceMocks.runInProjectLock).toHaveBeenCalledTimes(4);
+    for (const call of workspaceMocks.runInProjectLock.mock.calls) {
+      expect(call[0]).toBe(WORKSPACE_ID);
+    }
+    for (const call of workspaceMocks.authenticatedGitForProject.mock.calls) {
+      expect(call[0]).toBe(WORKSPACE_ID);
+    }
   });
 });

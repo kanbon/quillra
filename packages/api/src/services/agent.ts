@@ -58,6 +58,9 @@ export type ProjectAgentParams = {
   prompt: string;
   role: ProjectRole;
   projectId: string;
+  /** The requesting member's private draft; see services/member-workspace.ts.
+   *  Commands, the preview and its diagnostics run against this workspace. */
+  workspaceId: string;
   /** Monotonic repository binding epoch captured with the project row. */
   githubBindingGeneration: number;
   /** Authorization epoch captured before the caller read this user's project
@@ -195,14 +198,14 @@ async function* runRegisteredProjectAgent(
   }
   const buildDiagnosticsForThisQuery = () =>
     buildAgentDiagnosticsMcpServer({
-      projectId: params.projectId,
+      projectId: params.workspaceId,
       githubBindingGeneration: params.githubBindingGeneration,
       repoPath: params.cwd,
       previewDevCommandOverride: params.previewDevCommandOverride ?? null,
     });
   const buildExecutionForThisQuery = () =>
     buildAgentExecutionMcpServer({
-      projectId: params.projectId,
+      projectId: params.workspaceId,
       githubBindingGeneration: params.githubBindingGeneration,
       repoPath: params.cwd,
       role: params.role,

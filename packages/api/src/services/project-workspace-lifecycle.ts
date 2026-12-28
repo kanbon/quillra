@@ -1,3 +1,10 @@
+import { parseWorkspaceId } from "./member-workspace.js";
+
+/**
+ * Writers register against their project and user. Resets and cancellations
+ * accept a workspace id: a bare project id affects every writer in the
+ * project, a member workspace id (`<projectId>.<userId>`) only that member's.
+ */
 type ProjectWriter = {
   cancel: () => void;
   cancelRequested: boolean;
@@ -15,8 +22,15 @@ const userAuthorizationStates = new Map<
 >();
 const PROJECT_WRITER_CANCEL_TIMEOUT_MS = 10_000;
 
-function isBlocked(projectId: string): boolean {
-  return deletingProjects.has(projectId) || (resetCounts.get(projectId) ?? 0) > 0;
+function isBlocked(projectId: string, userId?: string | null): boolean {
+  if (deletingProjects.has(projectId) || (resetCounts.get(projectId) ?? 0) > 0) return true;
+  return Boolean(userId) && (resetCounts.get(`${projectId}.${userId}`) ?? 0) > 0;
+}
+
+function writersForWorkspace(workspaceId: string): ProjectWriter[] {
+  const { projectId, userId } = parseWorkspaceId(workspaceId);
+  const writers = [...(activeWriters.get(projectId) ?? [])];
+  return userId === null ? writers : writers.filter((writer) => writer.userId === userId);
 }
 
 function blockedMessage(projectId: string): string {
@@ -35,9 +49,9 @@ function requestWriterCancellation(projectId: string, writer: ProjectWriter): vo
   }
 }
 
-function cancelActiveWriters(projectId: string): void {
-  for (const writer of activeWriters.get(projectId) ?? []) {
-    requestWriterCancellation(projectId, writer);
+function cancelActiveWriters(workspaceId: string): void {
+  for (const writer of writersForWorkspace(workspaceId)) {
+    requestWriterCancellation(workspaceId, writer);
   }
 }
 
@@ -74,7 +88,7 @@ export function registerProjectWriter(
   cancel: () => void,
   authorization?: ProjectWriterAuthorization,
 ): () => void {
-  if (isBlocked(projectId)) throw new Error(blockedMessage(projectId));
+  if (isBlocked(projectId, authorization?.userId)) throw new Error(blockedMessage(projectId));
   if (authorization) {
     const state = authorizationState(projectId, authorization.userId);
     if (state.blockingChanges > 0 || state.epoch !== authorization.expectedEpoch) {
@@ -106,7 +120,7 @@ export function registerProjectWriter(
 
   // Close the tiny race where a delete/reset starts after the initial check
   // but before the writer enters the set.
-  if (isBlocked(projectId)) {
+  if (isBlocked(projectId, authorization?.userId)) {
     requestWriterCancellation(projectId, writer);
   }
   if (authorization) {
@@ -154,24 +168,25 @@ export function beginProjectWriterAuthorizationChange(
   };
 }
 
-export function blockProjectWritersForDeletion(projectId: string): void {
+export function blockProjectWritersForDeletion(workspaceId: string): void {
+  const { projectId } = parseWorkspaceId(workspaceId);
   deletingProjects.add(projectId);
   cancelActiveWriters(projectId);
 }
 
-export function unblockProjectWritersAfterFailedDeletion(projectId: string): void {
-  deletingProjects.delete(projectId);
+export function unblockProjectWritersAfterFailedDeletion(workspaceId: string): void {
+  deletingProjects.delete(parseWorkspaceId(workspaceId).projectId);
 }
 
-export function beginProjectWriterReset(projectId: string): void {
-  resetCounts.set(projectId, (resetCounts.get(projectId) ?? 0) + 1);
-  cancelActiveWriters(projectId);
+export function beginProjectWriterReset(workspaceId: string): void {
+  resetCounts.set(workspaceId, (resetCounts.get(workspaceId) ?? 0) + 1);
+  cancelActiveWriters(workspaceId);
 }
 
-export function endProjectWriterReset(projectId: string): void {
-  const remaining = (resetCounts.get(projectId) ?? 1) - 1;
-  if (remaining > 0) resetCounts.set(projectId, remaining);
-  else resetCounts.delete(projectId);
+export function endProjectWriterReset(workspaceId: string): void {
+  const remaining = (resetCounts.get(workspaceId) ?? 1) - 1;
+  if (remaining > 0) resetCounts.set(workspaceId, remaining);
+  else resetCounts.delete(workspaceId);
 }
 
 /**
@@ -180,14 +195,14 @@ export function endProjectWriterReset(projectId: string): void {
  * their operation unsafe or whether deletion should proceed and be retried.
  */
 export async function cancelAndWaitForProjectWriters(
-  projectId: string,
+  workspaceId: string,
   timeoutMs = PROJECT_WRITER_CANCEL_TIMEOUT_MS,
 ): Promise<boolean> {
-  const writers = [...(activeWriters.get(projectId) ?? [])];
+  const writers = writersForWorkspace(workspaceId);
   if (writers.length === 0) return true;
 
   for (const writer of writers) {
-    requestWriterCancellation(projectId, writer);
+    requestWriterCancellation(workspaceId, writer);
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;

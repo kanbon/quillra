@@ -30,6 +30,7 @@ import {
 } from "../../lib/request-limits.js";
 import { detectFramework } from "../../services/framework.js";
 import { processUploadToWebP } from "../../services/image.js";
+import { memberWorkspaceId } from "../../services/member-workspace.js";
 import { ProjectGithubBindingChangedError } from "../../services/project-github-token.js";
 import { QUILLRA_TEMP_DIR, ensureRepoCloned, runInProjectLock } from "../../services/workspace.js";
 import { type Variables, memberForProject, requireUser } from "./shared.js";
@@ -106,16 +107,17 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
     const rel = (c.req.query("path") ?? "").replace(/^\/+/, "");
     if (!rel) return c.json({ error: "path required" }, 400);
-    const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+    const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
       expectedBindingGeneration: p.githubBindingGeneration,
     });
     let buf: Buffer;
     try {
-      buf = await runInProjectLock(projectId, async () => readProjectFile(repoPath, rel), p);
+      buf = await runInProjectLock(workspaceId, async () => readProjectFile(repoPath, rel), p);
     } catch (error) {
       const response = projectFileErrorResponse(c, error);
       if (response) return response;
@@ -152,14 +154,19 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     if (m.role === "client") return c.json({ error: "Forbidden" }, 403);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
-    const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+    const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
       expectedBindingGeneration: p.githubBindingGeneration,
     });
     try {
-      const fw = await runInProjectLock(projectId, async () => detectProjectFramework(repoPath), p);
+      const fw = await runInProjectLock(
+        workspaceId,
+        async () => detectProjectFramework(repoPath),
+        p,
+      );
       return c.json(fw);
     } catch (error) {
       const response = projectFileErrorResponse(c, error);
@@ -173,6 +180,7 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
 
@@ -213,12 +221,12 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
       }
     }
 
-    const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+    const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
       expectedBindingGeneration: p.githubBindingGeneration,
     });
     let fw: ReturnType<typeof detectFramework>;
     try {
-      fw = await runInProjectLock(projectId, async () => detectProjectFramework(repoPath), p);
+      fw = await runInProjectLock(workspaceId, async () => detectProjectFramework(repoPath), p);
     } catch (error) {
       const response = projectFileErrorResponse(c, error);
       if (response) return response;
@@ -352,7 +360,7 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
 
     try {
       await runInProjectLock(
-        projectId,
+        workspaceId,
         async () => {
           try {
             assertProjectDirectory(repoPath, ".git");
@@ -385,18 +393,19 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     if (m.role === "client") return c.json({ error: "Forbidden" }, 403);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
     const body = (await c.req.json().catch(() => null)) as { path?: string } | null;
     const rel = body?.path?.replace(/^\/+/, "");
     if (!rel) return c.json({ error: "path required" }, 400);
-    const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+    const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
       expectedBindingGeneration: p.githubBindingGeneration,
     });
     try {
       await runInProjectLock(
-        projectId,
+        workspaceId,
         async () => {
           deleteProjectFile(repoPath, rel);
         },

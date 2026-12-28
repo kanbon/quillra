@@ -93,26 +93,33 @@ export const projects = pgTable("projects", {
 });
 
 /**
- * Durable E2B allocation for a project. The project id is the primary key so a
- * Quillra instance can never persist two sandboxes for the same project.
+ * Durable E2B allocation for one member's draft of a project. The workspace
+ * id is the primary key so a Quillra instance can never persist two sandboxes
+ * for the same draft.
  * Binding generations prevent an old repository sandbox from surviving a
  * repository rebind.
  */
-export const projectSandboxes = pgTable("project_sandboxes", {
-  projectId: text("project_id")
-    .primaryKey()
-    .references(() => projects.id, { onDelete: "cascade" }),
-  sandboxId: text("sandbox_id").notNull().unique(),
-  githubBindingGeneration: integer("github_binding_generation").notNull(),
-  templateId: text("template_id").notNull(),
-  previewPid: integer("preview_pid"),
-  previewPort: integer("preview_port"),
-  createdAt: timestampMs("created_at").defaultNow().notNull(),
-  updatedAt: timestampMs("updated_at")
-    .defaultNow()
-    .$onUpdate(() => new Date())
-    .notNull(),
-});
+export const projectSandboxes = pgTable(
+  "project_sandboxes",
+  {
+    /** `<projectId>.<userId>` for a member's draft; see services/member-workspace.ts. */
+    workspaceId: text("workspace_id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    sandboxId: text("sandbox_id").notNull().unique(),
+    githubBindingGeneration: integer("github_binding_generation").notNull(),
+    templateId: text("template_id").notNull(),
+    previewPid: integer("preview_pid"),
+    previewPort: integer("preview_port"),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
+    updatedAt: timestampMs("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [index("project_sandboxes_project_idx").on(table.projectId)],
+);
 
 /**
  * One-time, user-bound GitHub App OAuth handshakes. Only a hash of the state

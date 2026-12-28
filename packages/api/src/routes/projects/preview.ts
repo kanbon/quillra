@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { db } from "../../db/index.js";
 import { projects } from "../../db/schema.js";
 import { detectFramework } from "../../services/framework.js";
+import { memberWorkspaceId } from "../../services/member-workspace.js";
 import {
   deactivatePreviewPort,
   getPreviewStatus,
@@ -56,13 +57,16 @@ function coalescePreviewStart(
 
 type PreviewProject = typeof projects.$inferSelect;
 
-function launchProjectPreview(project: PreviewProject): Promise<PreviewStartResult> {
+function launchProjectPreview(
+  project: PreviewProject,
+  workspaceId: string,
+): Promise<PreviewStartResult> {
   return runInProjectLock(
-    project.id,
+    workspaceId,
     async () => {
-      const checkoutReady = fs.existsSync(projectRepoPath(project.id));
+      const checkoutReady = fs.existsSync(projectRepoPath(workspaceId));
       setPreviewStatus(
-        project.id,
+        workspaceId,
         checkoutReady ? "starting" : "cloning",
         checkoutReady
           ? "Preparing the latest project files"
@@ -71,7 +75,7 @@ function launchProjectPreview(project: PreviewProject): Promise<PreviewStartResu
       );
       try {
         const repoPath = await ensureRepoCloned(
-          project.id,
+          workspaceId,
           project.githubRepoFullName,
           project.defaultBranch,
           {
@@ -79,15 +83,15 @@ function launchProjectPreview(project: PreviewProject): Promise<PreviewStartResu
           },
         );
         return await startDevPreview(
-          project.id,
+          workspaceId,
           repoPath,
           project.previewDevCommand,
           project.githubBindingGeneration,
         );
       } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to start preview";
-        if (getPreviewStatus(project.id).stage !== "error") {
-          setPreviewStatus(project.id, "error", message);
+        if (getPreviewStatus(workspaceId).stage !== "error") {
+          setPreviewStatus(workspaceId, "error", message);
         }
         throw error;
       }
@@ -101,14 +105,17 @@ function launchProjectPreview(project: PreviewProject): Promise<PreviewStartResu
  * replacement after that launch instead of accidentally sharing its stale
  * snapshot. Multiple browser tabs still coalesce onto the same replacement.
  */
-function queuePreviewRefresh(project: PreviewProject): Promise<PreviewStartResult> {
-  const key = `${project.id}:${project.githubBindingGeneration}`;
+function queuePreviewRefresh(
+  project: PreviewProject,
+  workspaceId: string,
+): Promise<PreviewStartResult> {
+  const key = `${workspaceId}:${project.githubBindingGeneration}`;
   const existing = previewRefreshRequests.get(key);
   if (existing) return existing;
 
   const precedingStart = previewStartRequests.get(key);
   const request = (precedingStart ? precedingStart.catch(() => undefined) : Promise.resolve()).then(
-    () => launchProjectPreview(project),
+    () => launchProjectPreview(project, workspaceId),
   );
   previewRefreshRequests.set(key, request);
   void request.then(
@@ -129,13 +136,16 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
     try {
-      const { port, label } = await coalescePreviewStart(projectId, p.githubBindingGeneration, () =>
-        launchProjectPreview(p),
+      const { port, label } = await coalescePreviewStart(
+        workspaceId,
+        p.githubBindingGeneration,
+        () => launchProjectPreview(p, workspaceId),
       );
-      const preview = getPreviewAddress(projectId, port);
+      const preview = getPreviewAddress(workspaceId, port);
       return c.json({ url: preview.url, previewMode: preview.mode, port, previewLabel: label });
     } catch (e) {
       const message = e instanceof Error ? e.message : "Failed to start preview";
@@ -156,15 +166,16 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
 
-    const port = await reserveAvailablePreviewPort(projectId);
-    deactivatePreviewPort(projectId, port);
-    unregisterPreviewUpstream(projectId, port);
-    setPreviewStatus(projectId, "starting", "Applying the latest changes", "warm");
+    const port = await reserveAvailablePreviewPort(workspaceId);
+    deactivatePreviewPort(workspaceId, port);
+    unregisterPreviewUpstream(workspaceId, port);
+    setPreviewStatus(workspaceId, "starting", "Applying the latest changes", "warm");
 
-    const request = queuePreviewRefresh(p);
+    const request = queuePreviewRefresh(p, workspaceId);
     void request.catch((error) => {
       console.error("[preview-refresh] replacement failed", {
         projectId,
@@ -173,9 +184,9 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
       });
     });
 
-    const preview = getPreviewAddress(projectId, port);
+    const preview = getPreviewAddress(workspaceId, port);
     let previewLabel = "-";
-    const repo = projectRepoPath(projectId);
+    const repo = projectRepoPath(workspaceId);
     if (readProjectPackageJson(repo)) {
       previewLabel = resolveDevCommand(repo, port, p.previewDevCommand).label;
     }
@@ -203,8 +214,9 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     if (!m || (m.role !== "admin" && m.role !== "editor")) {
       return c.json({ error: "Forbidden" }, 403);
     }
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     try {
-      await reinstallProjectDependencies(projectId);
+      await reinstallProjectDependencies(workspaceId);
       return c.json({ ok: true });
     } catch (e) {
       return c.json({ error: e instanceof Error ? e.message : "Reinstall failed" }, 500);
@@ -220,16 +232,17 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
 
     const limit = Math.min(Number(c.req.query("limit") ?? "30"), 200);
     try {
-      const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+      const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
         expectedBindingGeneration: p.githubBindingGeneration,
       });
       const result = await runInProjectLock(
-        projectId,
+        workspaceId,
         async () => {
           const g = simpleGitForProject(repoPath);
 
@@ -287,20 +300,21 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
-    const port = await reserveAvailablePreviewPort(projectId);
-    const preview = getPreviewAddress(projectId, port);
+    const port = await reserveAvailablePreviewPort(workspaceId);
+    const preview = getPreviewAddress(workspaceId, port);
     let previewLabel = "-";
-    const repo = projectRepoPath(projectId);
+    const repo = projectRepoPath(workspaceId);
     if (readProjectPackageJson(repo)) {
       previewLabel = resolveDevCommand(repo, port, p.previewDevCommand).label;
     }
-    const previewActive = isPreviewRoutable(projectId, port);
-    const previewStage = getPreviewStatus(projectId).stage;
+    const previewActive = isPreviewRoutable(workspaceId, port);
+    const previewStage = getPreviewStatus(workspaceId).stage;
     const previewStarting =
       !previewActive &&
-      (getPreviewProcessInfo(projectId).running ||
+      (getPreviewProcessInfo(workspaceId).running ||
         previewStage === "cloning" ||
         previewStage === "installing" ||
         previewStage === "starting");
@@ -325,12 +339,13 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
 
-    const port = await reserveAvailablePreviewPort(projectId);
-    const previewAddress = getPreviewAddress(projectId, port);
-    const repoPath = projectRepoPath(projectId);
+    const port = await reserveAvailablePreviewPort(workspaceId);
+    const previewAddress = getPreviewAddress(workspaceId, port);
+    const repoPath = projectRepoPath(workspaceId);
     const repoExists = fs.existsSync(repoPath);
     const packageJson = repoExists ? readProjectPackageJson(repoPath) : null;
     const hasPackageJson = packageJson !== null;
@@ -361,13 +376,13 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     const dev =
       repoExists && hasPackageJson ? resolveDevCommand(repoPath, port, p.previewDevCommand) : null;
 
-    const processInfo = getPreviewProcessInfo(projectId);
-    const previewStatus = getPreviewStatus(projectId);
+    const processInfo = getPreviewProcessInfo(workspaceId);
+    const previewStatus = getPreviewStatus(workspaceId);
 
     // Probe the upstream dev server, short timeout so the modal is snappy
     type ProbeResult = { ok: boolean; status?: number; contentType?: string; error?: string };
     let probe: ProbeResult = { ok: false };
-    const upstream = previewUpstreamUrl(projectId, port, "/");
+    const upstream = previewUpstreamUrl(workspaceId, port, "/");
     try {
       if (!upstream) throw new Error("Preview upstream is not registered.");
       const res = await fetch(upstream.url, {
@@ -384,7 +399,7 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
       probe = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
 
-    const logs = getPreviewLogs(projectId).slice(-120);
+    const logs = getPreviewLogs(workspaceId).slice(-120);
 
     const response = {
       project: {
