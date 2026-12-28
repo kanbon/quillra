@@ -9,6 +9,9 @@ import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-
 const AcceptInvitePage = lazy(() =>
   import("@/pages/AcceptInvite").then((module) => ({ default: module.AcceptInvitePage })),
 );
+const BillingPage = lazy(() =>
+  import("@/pages/Billing").then((module) => ({ default: module.BillingPage })),
+);
 const ClientLoginPage = lazy(() =>
   import("@/pages/ClientLogin").then((module) => ({ default: module.ClientLoginPage })),
 );
@@ -67,6 +70,14 @@ export function App() {
                   element={
                     <RequireAuth>
                       <DashboardPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/billing"
+                  element={
+                    <RequireAuth>
+                      <BillingPage />
                     </RequireAuth>
                   }
                 />

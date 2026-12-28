@@ -51,6 +51,7 @@ import { getClientSessionFromCookie } from "../routes/clients.js";
 import { clientSessionCanAccessProject } from "../routes/projects/shared.js";
 import { getTeamSessionFromCookie } from "../routes/team-login.js";
 import { runProjectAgent } from "../services/agent.js";
+import { billingUserForRun } from "../services/billing.js";
 import { memberWorkspaceId } from "../services/member-workspace.js";
 import { claimMigrationRun } from "../services/migration-run-lock.js";
 import { projectWriterAuthorizationEpoch } from "../services/project-workspace-lifecycle.js";
@@ -979,6 +980,8 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
                         projectId,
                         conversationId: activeConversationId,
                         userId: wsUser.id,
+                        // The site's paying admin, whoever started the run.
+                        billingUserId: await billingUserForRun(p.billingUserId),
                         inputTokens: usage.inputTokens,
                         outputTokens: usage.outputTokens,
                         cacheReadTokens: usage.cacheReadTokens,
