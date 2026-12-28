@@ -55,7 +55,7 @@ The editing loop is chat on the left, live preview on the right. The client type
 Project-scoped membership with a branded portal designed for non-technical website owners.
 
 - **Branded client login**: per-project logo, email-code sign-in, no GitHub account required
-- **Role-aware permissions**: admin / editor / client scopes baked into the agent's tool permissions, so clients can edit content files but never touch config
+- **Role-aware permissions**: admin / editor / client scopes baked into the agent's tool permissions. Clients can change content, images, pages, components and styles, and add new sections; the project's setup (build and deployment pipeline, packages, configuration, server-side code) is fixed for them, and the assistant says so when asked to change it
 - **Email built in**: Resend or any SMTP provider. Invites, warnings, and reports all ride a shared HTML template that renders cleanly in Outlook and Gmail
 
 ### Know (and cap) what it costs

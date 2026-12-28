@@ -23,7 +23,12 @@ import { resolveDataDirectory } from "../lib/data-directory.js";
 import { buildAgentDiagnosticsMcpServer } from "./agent-diagnostics-tools.js";
 import { AGENT_BASH_TOOL_ALIAS, buildAgentExecutionMcpServer } from "./agent-execution-tools.js";
 import { buildCanUseTool } from "./agent-permissions.js";
-import { DIAGNOSTICS_TOOL_HINT, LANGUAGE_NAMES, QUILLRA_SYSTEM_PROMPT } from "./agent-prompts.js";
+import {
+  DIAGNOSTICS_TOOL_HINT,
+  FIXED_SETUP_HINT,
+  LANGUAGE_NAMES,
+  QUILLRA_SYSTEM_PROMPT,
+} from "./agent-prompts.js";
 import { mapSdkMessageToClient } from "./agent-stream-mapper.js";
 import { ASTRO_MIGRATION_SYSTEM_PROMPT } from "./astro-migration-skill.js";
 import { createSafeSdkEnv } from "./child-process-env.js";
@@ -152,12 +157,13 @@ async function* runRegisteredProjectAgent(
     systemPromptText = `${systemPromptText}\n\n---\n\n${ASTRO_MIGRATION_SYSTEM_PROMPT}`;
   }
 
-  // Technical roles (admin + editor) get in-process diagnostic tools
-  // wired up as an MCP server. Gives the agent a way to see why the
-  // live preview isn't working, previously it was blind to npm-install
-  // OOMs, dev-server crash loops, and Astro config errors and would
-  // either claim success or retry without understanding. Clients never
-  // touch the preview, so they don't get these tools.
+  // Every role gets in-process diagnostic tools wired up as an MCP server.
+  // They give the agent a way to see why the live preview isn't working;
+  // without them it was blind to npm-install OOMs, dev-server crash loops,
+  // and config errors and would either claim success or retry without
+  // understanding. Clients edit pages, components and styles too, so their
+  // agent needs the same view to repair what it broke. The tool output goes
+  // to the agent only; the client-facing preview API still hides logs.
   //
   // The server INSTANCE has to be rebuilt per `query()` call, the SDK's
   // internal MCP client calls `.connect()` on the underlying Server,
@@ -166,9 +172,13 @@ async function* runRegisteredProjectAgent(
   // "Already connected to a transport" and (because it lands in an
   // async-generator consumer) bubbles up as an unhandledRejection that
   // kills the whole Node process.
-  const diagnosticsEligible = params.role === "admin" || params.role === "editor";
-  if (diagnosticsEligible) {
-    systemPromptText = `${systemPromptText}\n\n---\n\n${DIAGNOSTICS_TOOL_HINT}`;
+  systemPromptText = `${systemPromptText}\n\n---\n\n${DIAGNOSTICS_TOOL_HINT}`;
+
+  // Editors and clients work inside a fixed project setup. Saying so up
+  // front keeps the agent from attempting the change and lets it explain the
+  // limit in the user's terms.
+  if (params.role !== "admin" && !params.migrationMode) {
+    systemPromptText = `${systemPromptText}\n\n---\n\n${FIXED_SETUP_HINT}`;
   }
 
   // Operator-editable behavior guidance for this role. Falls back to the
@@ -184,14 +194,12 @@ async function* runRegisteredProjectAgent(
     /* db lookup failed, run with the base prompt rather than blocking the turn */
   }
   const buildDiagnosticsForThisQuery = () =>
-    diagnosticsEligible
-      ? buildAgentDiagnosticsMcpServer({
-          projectId: params.projectId,
-          githubBindingGeneration: params.githubBindingGeneration,
-          repoPath: params.cwd,
-          previewDevCommandOverride: params.previewDevCommandOverride ?? null,
-        })
-      : null;
+    buildAgentDiagnosticsMcpServer({
+      projectId: params.projectId,
+      githubBindingGeneration: params.githubBindingGeneration,
+      repoPath: params.cwd,
+      previewDevCommandOverride: params.previewDevCommandOverride ?? null,
+    });
   const buildExecutionForThisQuery = () =>
     buildAgentExecutionMcpServer({
       projectId: params.projectId,
@@ -249,7 +257,7 @@ async function* runRegisteredProjectAgent(
           : {}),
         mcpServers: {
           "quillra-execution": executionServer,
-          ...(diagnosticsServer ? { "quillra-diagnostics": diagnosticsServer } : {}),
+          "quillra-diagnostics": diagnosticsServer,
         },
         settingSources: [],
         strictMcpConfig: true,

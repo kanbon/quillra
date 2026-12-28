@@ -11,11 +11,19 @@
  *
  * Roles (defined in db/app-schema.ts):
  *  - admin, full control inside the project workspace
- *  - editor, read the workspace; write non-src/config files; use the
- *              diagnostics MCP server; no general-purpose shell
- *  - client, non-technical end user: read the workspace; write only
- *              to content/ and assets/ with content/image extensions;
- *              no shell, no MCP tools
+ *  - editor, read the workspace; write anything outside the fixed
+ *              project setup; use the diagnostics MCP server; no shell
+ *  - client, non-technical end user: read the workspace; write site
+ *              files (content, images, pages, components, styles)
+ *              inside the site's source directories and outside the
+ *              fixed project setup; use the diagnostics MCP server so
+ *              the agent can repair what it broke; no shell
+ *
+ * The fixed project setup is everything that decides how the site is
+ * built, deployed and served: the CI and deployment pipeline, dependency
+ * manifests and lockfiles, tool and framework configuration, hidden
+ * files, shell scripts and server-side code. Editors and clients cannot
+ * change it, and the denial message tells the agent to say so.
  *
  * Anything else is denied. That includes any tool the SDK adds in
  * future that we haven't explicitly thought about, fail closed.
@@ -136,16 +144,111 @@ function canonicalFileToolPath(
   return undefined;
 }
 
-/** True for paths an editor role is not allowed to write. Keeps
- *  editors out of source + config, which is what separates them from
- *  the admin role. Matches `src/`, `*.config.*`, and `package.json`. */
-function editorBlockedPath(filePath: string): boolean {
-  const normalized = filePath.replace(/\\/g, "/");
+export type FixedSetupArea = "hidden" | "pipeline" | "dependencies" | "configuration" | "server";
+
+const PIPELINE_FILES =
+  /^(dockerfile(\..+)?|(docker-)?compose(\..+)?\.ya?ml|caddyfile|procfile|makefile|jenkinsfile|railway\.(json|toml)|vercel\.json|netlify\.toml|wrangler\.(toml|jsonc?)|fly\.toml|render\.ya?ml|app\.ya?ml|firebase\.json|nixpacks\.toml|azure-pipelines\.ya?ml|bitbucket-pipelines\.ya?ml|cloudbuild\.ya?ml)$/;
+const SHELL_SCRIPT = /\.(sh|bash|zsh|fish|ps1|bat|cmd)$/;
+const DEPENDENCY_FILES =
+  /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|deno\.jsonc?|deno\.lock)$/;
+const CONFIGURATION_FILES =
+  /(\.config\.[a-z]+$)|^((ts|js)config(\..+)?\.json|biome\.jsonc?|turbo\.json|nx\.json|lerna\.json|components\.json|gatsby-(config|node|ssr|browser)\.[a-z]+)$/;
+const SERVER_FILES =
+  /(\.server\.[a-z]+$)|^(\+server\.[a-z]+|middleware\.[a-z]+|proxy\.(ts|js|mjs)|route\.(ts|js|mjs|tsx|jsx)|instrumentation(-client)?\.[a-z]+)$/;
+const SERVER_DIRECTORIES =
+  /^(api|server|backend|functions|lambdas?|edge-functions|netlify|supabase|prisma|drizzle|migrations|ci|deploy|infra|docker|k8s|terraform|workers?)$|-(server|api|backend|worker)$/;
+const TOOLING_DIRECTORIES = /^(scripts|bin)$/;
+const SITE_SOURCE_DIRECTORIES =
+  /^(src|app|pages|components|layouts|styles|content|data|public|static|assets|docs|blog|i18n|locales|_includes|_layouts|_data)$/;
+
+/**
+ * Which part of the fixed project setup a workspace-relative path belongs
+ * to, or null when the path is ordinary site material. The check is on the
+ * canonical path, so a symlink cannot disguise a fixed file.
+ */
+export function fixedSetupArea(filePath: string): FixedSetupArea | null {
+  const segments = filePath
+    .replace(/\\/g, "/")
+    .replace(/^\.\/+/, "")
+    .toLowerCase()
+    .split("/")
+    .filter(Boolean);
+  const name = segments.at(-1) ?? "";
+  const directories = segments.slice(0, -1);
+
+  if (segments.some((segment) => segment.startsWith("."))) return "hidden";
+  if (PIPELINE_FILES.test(name) || SHELL_SCRIPT.test(name)) return "pipeline";
+  if (DEPENDENCY_FILES.test(name) || directories.includes("node_modules")) return "dependencies";
+  if (CONFIGURATION_FILES.test(name)) return "configuration";
+  if (SERVER_FILES.test(name)) return "server";
+  if (directories.some((directory) => SERVER_DIRECTORIES.test(directory))) return "server";
+  // `scripts/` and `bin/` hold build tooling at the top of a project or
+  // package, but browser scripts when they sit inside the site's source.
+  const firstTooling = directories.findIndex((directory) => TOOLING_DIRECTORIES.test(directory));
+  if (
+    firstTooling !== -1 &&
+    !directories.slice(0, firstTooling).some((directory) => SITE_SOURCE_DIRECTORIES.test(directory))
+  ) {
+    return "pipeline";
+  }
+  return null;
+}
+
+const FIXED_SETUP_LABELS: Record<FixedSetupArea, string> = {
+  hidden: "a hidden project settings file",
+  pipeline: "part of the build and deployment pipeline",
+  dependencies: "part of the installed packages",
+  configuration: "a project configuration file",
+  server: "server-side code",
+};
+
+/** Denial text for the agent. It doubles as the instruction for what to tell the user. */
+export function fixedSetupMessage(area: FixedSetupArea): string {
+  return [
+    `This is ${FIXED_SETUP_LABELS[area]}, which belongs to the project's fixed setup.`,
+    "The setup is fixed by design and cannot be changed in this editor.",
+    "Do not look for another way to make this change.",
+    "Tell the user in plain words that this part of their site is fixed by design and cannot be edited here, then offer what you can change instead.",
+  ].join(" ");
+}
+
+const SHELL_DENIED_MESSAGE = [
+  "Running commands is not available in this editor.",
+  "Installing packages and changing how the site is built are part of the project's fixed setup.",
+  "Tell the user in plain words that this is fixed by design and cannot be changed here, then offer what you can do with what the site already has.",
+].join(" ");
+
+const CLIENT_CONTENT_EXTENSIONS = /\.(md|markdown|mdx|txt|json|ya?ml|html?|csv)$/i;
+const CLIENT_MEDIA_EXTENSIONS =
+  /\.(jpe?g|png|gif|webp|svg|avif|ico|woff2?|ttf|otf|pdf|mp4|webm|mp3)$/i;
+const CLIENT_SOURCE_EXTENSIONS = /\.(tsx?|jsx?|mjs|astro|vue|svelte|css|scss|sass|less|styl)$/i;
+
+function isInSiteSource(filePath: string): boolean {
+  const segments = filePath.replace(/\\/g, "/").toLowerCase().split("/");
+  const name = segments.at(-1) ?? "";
+  if (name === "index.html") return true;
+  return segments.slice(0, -1).some((directory) => SITE_SOURCE_DIRECTORIES.test(directory));
+}
+
+/** True when a client may write this path: site material, outside the fixed setup. */
+export function isClientWritablePath(filePath: string): boolean {
+  if (fixedSetupArea(filePath) !== null) return false;
+  if (!isInSiteSource(filePath)) return false;
   return (
-    normalized.includes("/src/") ||
-    normalized.startsWith("src/") ||
-    /\.config\./.test(normalized) ||
-    normalized.endsWith("package.json")
+    CLIENT_CONTENT_EXTENSIONS.test(filePath) ||
+    CLIENT_MEDIA_EXTENSIONS.test(filePath) ||
+    CLIENT_SOURCE_EXTENSIONS.test(filePath)
+  );
+}
+
+/**
+ * Files a client uploads are stored as content or media only. Code reaches
+ * the project through the agent's own edits, never as an uploaded file.
+ */
+export function isClientUploadDestination(filePath: string): boolean {
+  return (
+    isClientWritablePath(filePath) &&
+    (CLIENT_CONTENT_EXTENSIONS.test(filePath) || CLIENT_MEDIA_EXTENSIONS.test(filePath))
   );
 }
 
@@ -224,10 +327,9 @@ export function buildCanUseTool(
       return { behavior: "deny", message: "Tool not allowed for admins.", toolUseID: id };
     }
 
-    if (role === "editor") {
-      // In-process diagnostic MCP tools (read-only preview status +
-      // restart). Editors are trusted enough to debug their own dev
-      // server without jumping to admin.
+    if (role === "editor" || role === "client") {
+      // In-process diagnostic MCP tools (preview status, logs, restart). The
+      // agent needs them to notice and repair a page it has just broken.
       if (toolName.startsWith("mcp__quillra-diagnostics__")) {
         return { behavior: "allow", toolUseID: id };
       }
@@ -239,49 +341,31 @@ export function buildCanUseTool(
       }
       if (toolName === "Write" || toolName === "Edit" || toolName === "NotebookEdit") {
         const fp = canonicalFilePath ?? "";
-        if (editorBlockedPath(fp)) {
-          return { behavior: "deny", message: "Editors cannot change this path.", toolUseID: id };
+        const fixedArea = fixedSetupArea(fp);
+        if (fixedArea) {
+          return { behavior: "deny", message: fixedSetupMessage(fixedArea), toolUseID: id };
+        }
+        // Editors may write anything else. Clients are additionally held to
+        // site files inside the site's source directories.
+        if (role === "client" && !isClientWritablePath(fp)) {
+          return {
+            behavior: "deny",
+            message:
+              "Clients can change site files only: content, images, pages, components and styles inside the site's source folders. This file is outside that. Tell the user in plain words that this part cannot be edited here.",
+            toolUseID: id,
+          };
         }
         return { behavior: "allow", toolUseID: id };
       }
-      if (toolName === "Bash") {
-        return { behavior: "deny", message: "Editors cannot run shell commands.", toolUseID: id };
+      if (toolName === "Bash" || toolName === EXECUTION_BASH_TOOL) {
+        return { behavior: "deny", message: SHELL_DENIED_MESSAGE, toolUseID: id };
       }
-      return { behavior: "deny", message: "Tool not allowed for editors.", toolUseID: id };
-    }
-
-    if (role === "client") {
-      // Clients are non-technical end users (the website owner). They get
-      // the most restrictive sandbox: read anything, but only edit content
-      // files (text/markdown/json) and image assets. No code, no config,
-      // no shell, no git.
-      if (toolName === "Read" || toolName === "Glob" || toolName === "Grep") {
-        return { behavior: "allow", toolUseID: id };
-      }
-      if (toolName === PROMOTE_ATTACHMENT_TOOL) {
-        return { behavior: "allow", toolUseID: id };
-      }
-      if (toolName === "Write" || toolName === "Edit" || toolName === "NotebookEdit") {
-        const fp = canonicalFilePath ?? "";
-        // Allow content paths and asset paths only
-        const isContentPath =
-          /(^|\/)(content|data|public|src\/content|src\/data|src\/assets|assets)\//i.test(fp);
-        const isContentExt = /\.(md|markdown|mdx|txt|json|yaml|yml|html|htm)$/i.test(fp);
-        const isImageExt = /\.(jpe?g|png|gif|webp|svg|avif)$/i.test(fp);
-        if ((isContentPath && (isContentExt || isImageExt)) || (isContentExt && isContentPath)) {
-          return { behavior: "allow", toolUseID: id };
-        }
-        return {
-          behavior: "deny",
-          message:
-            "Clients can only edit content files (text, images) inside content/ or assets/ directories.",
-          toolUseID: id,
-        };
-      }
-      if (toolName === "Bash") {
-        return { behavior: "deny", message: "Clients cannot run shell commands.", toolUseID: id };
-      }
-      return { behavior: "deny", message: "Tool not allowed for clients.", toolUseID: id };
+      return {
+        behavior: "deny",
+        message:
+          role === "editor" ? "Tool not allowed for editors." : "Tool not allowed for clients.",
+        toolUseID: id,
+      };
     }
 
     return { behavior: "deny", message: "Unknown role.", toolUseID: id };

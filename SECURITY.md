@@ -73,6 +73,31 @@ the E2B account and API key, review any custom template, keep Quillra's data
 volume private, and keep the Docker socket and host filesystem out of the
 control-plane container.
 
+## Role boundaries and unreviewed code
+
+Editors and clients can change a site's pages, components and styles through
+the assistant, and a member with publish permission can publish those changes
+without a review step. Quillra keeps the project's setup read-only for both
+roles: CI and deployment files, shell scripts, dependency manifests and
+lockfiles, configuration files, hidden files, and server-side code. Neither
+role can run commands.
+
+That boundary is drawn by file path and file name. It stops the direct routes
+into your pipeline, but it is not a sandbox for the site's own code:
+
+- Page and component code runs in your visitors' browsers, so a member with
+  publish permission can ship arbitrary client-side script.
+- Frameworks execute page code while they build, and server-rendered
+  frameworks execute it on the server at request time. Such code can read the
+  environment variables of your build or hosting platform.
+- The list of fixed paths covers common conventions. A project with unusual
+  server or build entry points may need an admin to keep those out of reach.
+
+Give the editor and client roles only to people you would trust with a commit
+to the site's source, keep deploy-time secrets out of builds that do not need
+them, and use branch protection on the repository when changes must be
+reviewed before they go live.
+
 ## GitHub trust boundaries
 
 Quillra does not accept personal access tokens. A signed-in owner, admin, or

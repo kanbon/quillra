@@ -712,9 +712,9 @@ const enDict = {
     cancel: "Cancel",
     close: "Close",
     roleClientTitle: "Client",
-    roleClientDesc: "Edit content via chat",
+    roleClientDesc: "Edit content, pages and design via chat",
     roleClientLong:
-      "Branded sign-in page. Can edit text and images through the AI chat. Sees only this project. Best for the person paying you for the site.",
+      "Branded sign-in page. Can edit text, images, pages and design through the AI chat; the site's technical setup stays fixed. Sees only this project. Best for the person paying you for the site.",
     roleEditorTitle: "Collaborator",
     roleEditorDesc: "Full access without admin",
     roleEditorLong:
@@ -1584,9 +1584,9 @@ export const de: Mirror<Dictionary> = {
     cancel: "Abbrechen",
     close: "Schließen",
     roleClientTitle: "Kunde",
-    roleClientDesc: "Inhalte im Chat bearbeiten",
+    roleClientDesc: "Inhalte, Seiten und Design im Chat bearbeiten",
     roleClientLong:
-      "Gebrandete Anmeldeseite. Kann Text und Bilder über den KI-Chat bearbeiten. Sieht nur dieses Projekt. Ideal für die Person, die für die Website bezahlt.",
+      "Gebrandete Anmeldeseite. Kann Text, Bilder, Seiten und Design über den KI-Chat bearbeiten; das technische Setup der Website bleibt fest. Sieht nur dieses Projekt. Ideal für die Person, die für die Website bezahlt.",
     roleEditorTitle: "Mitarbeiter",
     roleEditorDesc: "Voller Zugriff ohne Admin-Rechte",
     roleEditorLong:

@@ -8,7 +8,7 @@ import {
   readProjectFile,
   writeProjectFile,
 } from "../lib/project-files.js";
-import { buildCanUseTool } from "./agent-permissions.js";
+import { buildCanUseTool, isClientUploadDestination } from "./agent-permissions.js";
 import { QUILLRA_TEMP_DIR, runFiniteProjectCommand } from "./workspace.js";
 
 const BASH_TOOL_NAME = "mcp__quillra-execution__bash";
@@ -64,6 +64,14 @@ async function assertDestinationAllowed(
   );
   if (permission.behavior !== "allow") {
     throw new Error(permission.message || "This destination is not allowed for your project role.");
+  }
+  if (params.role === "client" && !params.migrationMode) {
+    const normalized = destinationPath.replace(/\\/g, "/");
+    if (!isClientUploadDestination(normalized)) {
+      throw new Error(
+        "Uploaded files can only be stored as content or media (text, images, fonts, documents, video), not as code.",
+      );
+    }
   }
 }
 

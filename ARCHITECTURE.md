@@ -327,8 +327,21 @@ guards reject client sessions explicitly.
 
 Every project member has a role (`admin`, `editor`, or `client`). The agent's
 tool allow-list is derived from the role in `services/agent-permissions.ts`.
-Clients can edit content files but cannot request shell commands. Roles that can
-run commands receive an E2B-backed MCP tool, never local Bash.
+Roles that can run commands receive an E2B-backed MCP tool, never local Bash.
+
+- `admin`: full control inside the project workspace, including commands.
+- `editor`: may write any file outside the fixed project setup. No commands.
+- `client`: may write site files (content, images, pages, components, styles)
+  inside the site's source folders and outside the fixed project setup. No
+  commands. Uploaded files are stored as content or media only.
+
+The fixed project setup is what decides how the site is built, deployed and
+served: CI and deployment files, shell scripts, dependency manifests and
+lockfiles, tool and framework configuration, hidden files, and server-side
+code (API routes, middleware, server directories). `fixedSetupArea()` in
+`agent-permissions.ts` classifies a path, and the denial message instructs the
+agent to tell the user that this part is fixed by design. `FIXED_SETUP_HINT`
+in `agent-prompts.ts` gives the agent the same boundary up front.
 
 ### Usage and spend caps
 

@@ -2,7 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildCanUseTool, buildConflictResolverCanUseTool } from "./agent-permissions.js";
+import {
+  buildCanUseTool,
+  buildConflictResolverCanUseTool,
+  fixedSetupArea,
+  isClientUploadDestination,
+  isClientWritablePath,
+} from "./agent-permissions.js";
 
 const tempDirectories: string[] = [];
 
@@ -90,11 +96,16 @@ describe("buildCanUseTool workspace boundary", () => {
 
   it("applies editor path rules to notebook paths", async () => {
     const root = makeWorkspace();
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.writeFileSync(path.join(root, "scripts", "analysis.ipynb"), "{}");
     fs.writeFileSync(path.join(root, "src", "analysis.ipynb"), "{}");
 
     await expect(
-      check("editor", root, "NotebookEdit", { notebook_path: "src/analysis.ipynb" }),
+      check("editor", root, "NotebookEdit", { notebook_path: "scripts/analysis.ipynb" }),
     ).resolves.toMatchObject({ behavior: "deny" });
+    await expect(
+      check("editor", root, "NotebookEdit", { notebook_path: "src/analysis.ipynb" }),
+    ).resolves.toMatchObject({ behavior: "allow" });
   });
 
   it("denies reads through a symlink that points outside the workspace", async () => {
@@ -121,9 +132,9 @@ describe("buildCanUseTool workspace boundary", () => {
     ).resolves.toMatchObject({ behavior: "deny" });
   });
 
-  it("does not let an editor disguise a source target behind a symlink", async () => {
+  it("does not let an editor disguise a fixed-setup target behind a symlink", async () => {
     const root = makeWorkspace();
-    fs.symlinkSync("../src/index.ts", path.join(root, "docs", "notes.txt"));
+    fs.symlinkSync("../package.json", path.join(root, "docs", "notes.txt"));
 
     await expect(
       check("editor", root, "Edit", { file_path: "docs/notes.txt" }),
@@ -195,6 +206,118 @@ describe("buildCanUseTool workspace boundary", () => {
     await expect(check("admin", root, "Glob", { pattern: "../../**/*" })).resolves.toMatchObject({
       behavior: "deny",
     });
+  });
+});
+
+describe("fixed project setup", () => {
+  const siteFiles = [
+    "src/components/Hero.tsx",
+    "src/pages/index.astro",
+    "src/pages/preise.tsx",
+    "src/styles/global.css",
+    "src/content/de/entdecken.json",
+    "src/scripts/menu.ts",
+    "app/about/page.tsx",
+    "public/images/hero.webp",
+    "content/blog/spring.md",
+    "index.html",
+    "artifacts/camping-gerli/src/pages/home.tsx",
+    "artifacts/camping-gerli/public/images/pool.jpg",
+  ];
+  const fixedFiles: Array<[string, string]> = [
+    [".github/workflows/deploy.yml", "hidden"],
+    [".env", "hidden"],
+    ["public/.htaccess", "hidden"],
+    ["Dockerfile", "pipeline"],
+    ["docker-compose.yml", "pipeline"],
+    ["railway.json", "pipeline"],
+    ["vercel.json", "pipeline"],
+    ["netlify.toml", "pipeline"],
+    ["scripts/build.mjs", "pipeline"],
+    ["src/deploy.sh", "pipeline"],
+    ["package.json", "dependencies"],
+    ["pnpm-lock.yaml", "dependencies"],
+    ["artifacts/camping-gerli/package.json", "dependencies"],
+    ["src/node_modules/left-pad/index.js", "dependencies"],
+    ["vite.config.ts", "configuration"],
+    ["astro.config.mjs", "configuration"],
+    ["tailwind.config.js", "configuration"],
+    ["tsconfig.json", "configuration"],
+    ["tsconfig.app.json", "configuration"],
+    ["src/pages/api/contact.ts", "server"],
+    ["app/api/contact/route.ts", "server"],
+    ["src/middleware.ts", "server"],
+    ["src/routes/+page.server.ts", "server"],
+    ["src/server/db.ts", "server"],
+    ["artifacts/api-server/src/index.ts", "server"],
+    ["netlify/functions/send.ts", "server"],
+  ];
+
+  it.each(siteFiles)("treats %s as site material a client may change", async (file) => {
+    const root = makeWorkspace();
+    expect(fixedSetupArea(file)).toBeNull();
+    expect(isClientWritablePath(file)).toBe(true);
+    await expect(check("client", root, "Write", { file_path: file })).resolves.toMatchObject({
+      behavior: "allow",
+    });
+    await expect(check("editor", root, "Write", { file_path: file })).resolves.toMatchObject({
+      behavior: "allow",
+    });
+  });
+
+  it.each(fixedFiles)("keeps %s fixed for clients and editors (%s)", async (file, area) => {
+    const root = makeWorkspace();
+    expect(fixedSetupArea(file)).toBe(area);
+    for (const role of ["client", "editor"] as const) {
+      const result = await check(role, root, "Write", { file_path: file });
+      expect(result).toMatchObject({ behavior: "deny" });
+      expect(result.behavior === "deny" && result.message).toMatch(/fixed by design/i);
+      expect(result.behavior === "deny" && result.message).toMatch(/tell the user/i);
+    }
+    await expect(check("admin", root, "Write", { file_path: file })).resolves.toMatchObject({
+      behavior: "allow",
+    });
+  });
+
+  it("holds clients to site folders and known file types", async () => {
+    const root = makeWorkspace();
+    for (const file of ["README.md", "notes/todo.md", "src/tool.py", "src/data.sqlite"]) {
+      expect(isClientWritablePath(file)).toBe(false);
+      await expect(check("client", root, "Write", { file_path: file })).resolves.toMatchObject({
+        behavior: "deny",
+      });
+    }
+    // Editors are not limited to site folders, only by the fixed setup.
+    await expect(check("editor", root, "Write", { file_path: "README.md" })).resolves.toMatchObject(
+      { behavior: "allow" },
+    );
+  });
+
+  it("tells the agent that commands are part of the fixed setup", async () => {
+    const root = makeWorkspace();
+    for (const role of ["client", "editor"] as const) {
+      const result = await check(role, root, "Bash", { command: "npm install swiper" });
+      expect(result).toMatchObject({ behavior: "deny" });
+      expect(result.behavior === "deny" && result.message).toMatch(/fixed by design/i);
+    }
+  });
+
+  it("gives every role the preview diagnostics tools", async () => {
+    const root = makeWorkspace();
+    for (const role of ["admin", "editor", "client"] as const) {
+      await expect(
+        check(role, root, "mcp__quillra-diagnostics__get_preview_status", {}),
+      ).resolves.toMatchObject({ behavior: "allow" });
+    }
+  });
+
+  it("accepts client uploads as content or media only", () => {
+    expect(isClientUploadDestination("public/images/hero.png")).toBe(true);
+    expect(isClientUploadDestination("public/downloads/brochure.pdf")).toBe(true);
+    expect(isClientUploadDestination("src/content/menu.json")).toBe(true);
+    expect(isClientUploadDestination("src/components/Hero.tsx")).toBe(false);
+    expect(isClientUploadDestination("assets/payload.js")).toBe(false);
+    expect(isClientUploadDestination("package.json")).toBe(false);
   });
 });
 

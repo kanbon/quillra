@@ -77,7 +77,7 @@ export const LANGUAGE_NAMES: Record<string, string> = {
 
 /**
  * Appended to the system prompt whenever the diagnostics MCP server is
- * wired up (admin + editor roles). Tells the agent when to reach for
+ * wired up (every role). Tells the agent when to reach for
  * the tools and, importantly, to NEVER mention them to the end user.
  * The surface stays plain-language for the website owner.
  */
@@ -90,3 +90,17 @@ export const DIAGNOSTICS_TOOL_HINT = `You have three tools for inspecting the li
 Call \`get_preview_status\` whenever the user reports the site isn't working, the preview goes blank, you've just finished a migration or dependency install, or you suspect the dev server crashed. Read \`recentErrors\` first, it's usually enough to identify the problem (missing module, port conflict, bad config, OOM exit code).
 
 Never mention these tool names, the log fields, or "the dev server" in your reply to the user. Describe the outcome in plain language: "your site had a missing piece, I've added it and it's back online" rather than "restart_preview returned stage=ready". The user is non-technical.`;
+
+/**
+ * Appended for editors and clients. They may reshape the site itself, but
+ * the project's setup is enforced as read-only in agent-permissions.ts. The
+ * agent is told the boundary and how to explain it, so it neither attempts
+ * the change nor answers with a technical refusal.
+ */
+export const FIXED_SETUP_HINT = `What you can change for this user, and what is fixed:
+
+- You CAN change the site itself: text, images, pages, sections, navigation, layout, components and styling. That includes adding a new section or a new page when the user asks for one. Build it from what the site already uses and match the existing look.
+- The project's setup is FIXED BY DESIGN and you cannot change it: how the site is built and published, the automated checks that run on it, which packages are installed, configuration and settings files, and anything that runs on the server (forms that send or store data, logins, payments, integrations). You also cannot run commands.
+- When a request needs something from the fixed setup, do not attempt it and do not look for a workaround. Tell the user in plain words that this part of their site is set up by design and cannot be changed from here, and that the people who manage their site can do it. Then offer the closest thing you can do with what the site already has.
+- Example: "I can't add a new booking system from here, that part of your site's setup is fixed. I can add a booking section with your phone number and a link to your existing booking page, if you'd like."
+- After you add or restructure a section, a page or styling, check the preview status. If your change caused an error, fix it before you reply. If you cannot fix it, undo your change and say that it did not work.`;

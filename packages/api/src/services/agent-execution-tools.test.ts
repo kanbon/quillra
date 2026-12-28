@@ -68,7 +68,7 @@ describe("promoteAgentAttachment", () => {
       const source = writeScratchFile(`blocked-${path.basename(destination)}`, "safe");
 
       await expect(promoteAgentAttachment(params("client"), source, destination)).rejects.toThrow(
-        /only edit content files/i,
+        /fixed setup|not as code/i,
       );
 
       expect(fs.readFileSync(path.join(repoRoot, source), "utf8")).toBe("safe");
