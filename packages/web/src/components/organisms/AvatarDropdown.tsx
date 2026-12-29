@@ -10,7 +10,8 @@
  * where the user is.
  */
 
-import { signOutUnified, useCurrentUser } from "@/hooks/useCurrentUser";
+import { useBilling } from "@/hooks/useBilling";
+import { isTeamSide, signOutUnified, useCurrentUser } from "@/hooks/useCurrentUser";
 import type { Language } from "@/i18n/dictionaries";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
@@ -82,6 +83,10 @@ export function AvatarDropdown() {
   }, [open]);
 
   const isOwner = info?.instanceRole === "owner";
+  // Billing is for paying team members only: never for client sessions, and
+  // the API reports `billable: false` for the owner or with billing off.
+  const billing = useBilling(isTeamSide(me));
+  const showBilling = isTeamSide(me) && billing.data?.billable === true;
   const name =
     info?.name ??
     (me.kind === "github" ? me.user.name : me.kind === "team" ? me.user.name : null) ??
@@ -121,6 +126,11 @@ export function AvatarDropdown() {
   const goToOrgSettings = () => {
     close();
     nav("/admin");
+  };
+
+  const goToBilling = () => {
+    close();
+    nav("/billing");
   };
 
   const signOut = () => {
@@ -285,6 +295,21 @@ export function AvatarDropdown() {
                   }
                   label={t("instanceSettings.pageTitle")}
                   onClick={goToOrgSettings}
+                />
+              )}
+              {showBilling && (
+                <MenuRow
+                  icon={
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}>
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"
+                      />
+                    </svg>
+                  }
+                  label={t("billing.menuLink")}
+                  onClick={goToBilling}
                 />
               )}
               <MenuRow

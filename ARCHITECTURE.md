@@ -263,6 +263,7 @@ includes, aliases, credential helpers, proxies, and SSH commands.
 /p/:projectId     -> Editor (chat + preview)
 /p/:projectId/settings  -> ProjectSettings
 /admin            -> InstanceSettings (owner-only tabs)
+/billing          -> Billing (a paying admin's payment method, estimate, invoices)
 ```
 
 Session state is checked centrally in `components/templates/SetupGate.tsx`
@@ -372,6 +373,18 @@ override, per-role default, global default. The websocket handler consults
 only to an owner/team session, never to a project-scoped client cookie.
 Crossing a warn or hard
 threshold fires a dedupe-guarded email once per user per month.
+
+### Billing
+
+Optional Stripe billing lives in `services/billing.ts` (who pays, the charge
+calculation, the monthly run), `services/billing-stripe.ts` (the Stripe calls
+behind an interface), and `routes/billing.ts`. `projects.billing_user_id` names
+the admin who pays for a site. Every AI run copies that id onto its
+`agent_runs` row while billing is enabled, so a month's bill is a sum over
+runs and stays correct when a project is deleted or changes hands. The run
+claims a `(user, period)` row in `billing_invoices` before it calls Stripe,
+which makes it idempotent across retries and replicas. See
+[docs/billing.md](docs/billing.md).
 
 ### GitHub
 

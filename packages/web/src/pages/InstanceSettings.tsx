@@ -14,6 +14,7 @@ import { Heading } from "@/components/atoms/Heading";
 import { LogoMark } from "@/components/atoms/LogoMark";
 import { type TabItem, Tabs } from "@/components/molecules/Tabs";
 import { ApiKeysTab } from "@/components/organisms/instance-settings/ApiKeysTab";
+import { BillingTab } from "@/components/organisms/instance-settings/BillingTab";
 import { EmailTab } from "@/components/organisms/instance-settings/EmailTab";
 import { GeneralTab } from "@/components/organisms/instance-settings/GeneralTab";
 import { GroupsTab } from "@/components/organisms/instance-settings/GroupsTab";
@@ -33,6 +34,7 @@ type TabId =
   | "email"
   | "integrations"
   | "usage"
+  | "billing"
   | "team"
   | "permissions"
   | "groups";
@@ -42,6 +44,7 @@ const VALID_TAB_IDS: ReadonlyArray<TabId> = [
   "email",
   "integrations",
   "usage",
+  "billing",
   "team",
   "permissions",
   "groups",
@@ -196,6 +199,25 @@ export function InstanceSettingsPage() {
       ),
     },
     {
+      id: "billing",
+      label: t("instanceSettings.tabBilling"),
+      icon: (
+        <svg
+          className="h-4 w-4"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={1.8}
+        >
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"
+          />
+        </svg>
+      ),
+    },
+    {
       id: "team",
       label: t("instanceSettings.tabTeam"),
       icon: (
@@ -320,6 +342,7 @@ export function InstanceSettingsPage() {
               <IntegrationsTab status={status} onSaved={refetchStatus} />
             )}
             {active === "usage" && <UsageTab />}
+            {active === "billing" && <BillingTab status={status} onSaved={refetchStatus} />}
             {active === "team" && <TeamTab />}
             {active === "permissions" && <PermissionsTab />}
             {active === "groups" && <GroupsTab />}

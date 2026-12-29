@@ -85,6 +85,12 @@ export const projects = pgTable("projects", {
    * migration agent unrestricted project-workspace permissions.
    */
   migrationTarget: text("migration_target"),
+  /**
+   * The admin who pays for this site when billing is enabled: the member who
+   * created the project. NULL for projects created by the instance owner,
+   * which are never billed.
+   */
+  billingUserId: text("billing_user_id").references(() => user.id, { onDelete: "set null" }),
   createdAt: timestampMs("created_at").defaultNow().notNull(),
   updatedAt: timestampMs("updated_at")
     .defaultNow()
@@ -316,6 +322,12 @@ export const agentRuns = pgTable(
     cacheCreationTokens: integer("cache_creation_tokens").notNull().default(0),
     costUsd: text("cost_usd").notNull().default("0"),
     numTurns: integer("num_turns").notNull().default(1),
+    /**
+     * Who pays for this run, copied from the project when the run happened.
+     * The copy keeps a month's bill stable when a project is deleted or its
+     * billing admin changes later.
+     */
+    billingUserId: text("billing_user_id"),
     /** JSON: { [modelName]: { inputTokens, outputTokens, cacheReadInputTokens,
      *  cacheCreationInputTokens, costUSD, ... } }, what the SDK's
      *  modelUsage map gave us verbatim. Read with json_each() for
@@ -327,6 +339,7 @@ export const agentRuns = pgTable(
     index("agent_runs_project_idx").on(table.projectId),
     index("agent_runs_user_idx").on(table.userId),
     index("agent_runs_created_idx").on(table.createdAt),
+    index("agent_runs_billing_idx").on(table.billingUserId, table.createdAt),
   ],
 );
 
@@ -409,6 +422,69 @@ export const rolePermissionPrompts = pgTable("role_permission_prompts", {
   prompt: text("prompt").notNull(),
   updatedAt: timestampMs("updated_at").defaultNow().notNull(),
 });
+
+/**
+ * Stripe customer of an admin who pays for sites. One row per user; created
+ * the first time they open billing.
+ */
+export const billingCustomers = pgTable("billing_customers", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  stripeCustomerId: text("stripe_customer_id").notNull().unique(),
+  /** Set once Stripe confirms a saved payment method for automatic charges. */
+  defaultPaymentMethodId: text("default_payment_method_id"),
+  createdAt: timestampMs("created_at").defaultNow().notNull(),
+  updatedAt: timestampMs("updated_at")
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
+});
+
+export const billingInvoiceStatusValues = [
+  "pending",
+  "open",
+  "paid",
+  "payment_failed",
+  "void",
+  "error",
+] as const;
+export type BillingInvoiceStatus = (typeof billingInvoiceStatusValues)[number];
+
+/**
+ * One invoice per billing admin and calendar month. The unique key makes the
+ * monthly run idempotent: a period is claimed by inserting its row before
+ * anything is sent to Stripe.
+ */
+export const billingInvoices = pgTable(
+  "billing_invoices",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    /** Calendar month in UTC, "YYYY-MM". */
+    period: text("period").notNull(),
+    status: text("status").notNull().$type<BillingInvoiceStatus>(),
+    stripeInvoiceId: text("stripe_invoice_id").unique(),
+    hostedInvoiceUrl: text("hosted_invoice_url"),
+    activeSites: integer("active_sites").notNull(),
+    siteFeeCents: integer("site_fee_cents").notNull(),
+    aiCostUsd: doublePrecision("ai_cost_usd").notNull(),
+    aiMarkupPercent: doublePrecision("ai_markup_percent").notNull(),
+    usdToEurRate: doublePrecision("usd_to_eur_rate").notNull(),
+    aiFeeCents: integer("ai_fee_cents").notNull(),
+    /** Net total in euro cents, before any tax Stripe adds. */
+    totalCents: integer("total_cents").notNull(),
+    /** JSON array with the per-site breakdown that was invoiced. */
+    lines: text("lines").notNull(),
+    error: text("error"),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
+    updatedAt: timestampMs("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [uniqueIndex("billing_invoices_user_period_unique").on(table.userId, table.period)],
+);
 
 /**
  * Key/value store for operator settings that the first-run wizard and the

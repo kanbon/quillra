@@ -4,6 +4,11 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 import { db } from "../../db/index.js";
 import { projectMembers, projects } from "../../db/schema.js";
+import {
+  BillingSetupRequiredError,
+  assertCanCreateBilledProject,
+  billingUserForNewProject,
+} from "../../services/billing.js";
 import { getProjectBrandContext } from "../../services/branding.js";
 import { listBranches } from "../../services/github-rest.js";
 import {
@@ -167,10 +172,21 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
       throw error;
     }
 
+    try {
+      await assertCanCreateBilledProject(r.user.id);
+    } catch (error) {
+      if (error instanceof BillingSetupRequiredError) {
+        return c.json({ error: error.message, code: "billing-setup-required" }, 402);
+      }
+      throw error;
+    }
+
     const id = nanoid();
     const now = new Date();
     await db.insert(projects).values({
       id,
+      // The creating admin pays for the site; the instance owner is exempt.
+      billingUserId: await billingUserForNewProject(r.user.id),
       name: parsed.data.name,
       githubRepoFullName: selection.repository.fullName,
       githubInstallationId: selection.repository.installationId,

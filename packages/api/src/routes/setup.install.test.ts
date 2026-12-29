@@ -7,6 +7,8 @@ import { sqlAll, sqlGet, sqlRun, useFreshDatabase } from "../test-support/databa
 const EXPECTED_TABLES = [
   "account",
   "agent_runs",
+  "billing_customers",
+  "billing_invoices",
   "chat_events",
   "client_login_codes",
   "client_sessions",

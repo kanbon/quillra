@@ -69,6 +69,15 @@ export const SETTABLE_KEYS = [
   // Where usage warnings + cap-hit notifications are emailed. Empty =
   // fall back to the organization owner's email at read time.
   "USAGE_ALERT_EMAIL",
+  // Billing of site admins through Stripe; see services/billing.ts. The fee
+  // settings are net euro amounts and a percentage on top of the API cost.
+  "STRIPE_SECRET_KEY",
+  "STRIPE_WEBHOOK_SECRET",
+  "BILLING_ENABLED",
+  "BILLING_SITE_FEE_EUR",
+  "BILLING_AI_MARKUP_PERCENT",
+  "BILLING_USD_EUR_RATE",
+  "BILLING_AUTOMATIC_TAX",
 ] as const;
 export type SettableKey = (typeof SETTABLE_KEYS)[number];
 
@@ -83,6 +92,8 @@ export const SECRET_KEYS = new Set<SettableKey>([
   "GITHUB_APP_WEBHOOK_SECRET",
   "RESEND_API_KEY",
   "SMTP_PASSWORD",
+  "STRIPE_SECRET_KEY",
+  "STRIPE_WEBHOOK_SECRET",
 ]);
 
 /** Internal trust state must only come from a successful browser/API

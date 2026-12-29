@@ -15,6 +15,13 @@
       "when": 1798482913536,
       "tag": "0001_member_workspaces",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798483724429,
+      "tag": "0002_billing",
+      "breakpoints": true
     }
   ]
 }

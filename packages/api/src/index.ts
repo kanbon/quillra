@@ -40,6 +40,7 @@ import { type Session, type SessionUser, auth } from "./lib/auth.js";
 import { API_BODY_MAX_BYTES } from "./lib/request-limits.js";
 import { CLIENT_SESSION_COOKIE, TEAM_SESSION_COOKIE } from "./lib/session-cookies.js";
 import { adminRouter } from "./routes/admin.js";
+import { billingRouter } from "./routes/billing.js";
 import { clientsRouter, getClientSessionFromCookie } from "./routes/clients.js";
 import { githubRouter } from "./routes/github.js";
 import { instanceRouter } from "./routes/instance.js";
@@ -47,6 +48,7 @@ import { projectsRouter } from "./routes/projects/index.js";
 import { setupRouter } from "./routes/setup.js";
 import { getTeamSessionFromCookie, teamLoginRouter } from "./routes/team-login.js";
 import { teamRouter } from "./routes/team.js";
+import { startBillingScheduler } from "./services/billing.js";
 import { resolveListenHost } from "./services/listen-host.js";
 import { workspaceProjectId } from "./services/member-workspace.js";
 import { resolvePreviewAccess } from "./services/preview-access.js";
@@ -336,6 +338,7 @@ app.patch("/api/session/language", async (c) => {
 });
 
 app.route("/api/admin", adminRouter);
+app.route("/api/billing", billingRouter);
 app.route("/api/projects", projectsRouter);
 app.route("/api/github", githubRouter);
 app.route("/api/team", teamRouter);
@@ -529,3 +532,4 @@ serve({ fetch: app.fetch, port, hostname, websocket: { server: wss } }, (_info) 
 // same process as the API; when Quillra moves to a multi-worker setup
 // this will need to be gated to a single leader.
 startReportScheduler();
+startBillingScheduler();

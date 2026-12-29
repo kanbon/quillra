@@ -3,11 +3,13 @@ import { Modal } from "@/components/atoms/Modal";
 import { Textarea } from "@/components/atoms/Textarea";
 import { useGitHubRepositories } from "@/hooks/useGitHubRepositories";
 import { useT } from "@/i18n/i18n";
-import { apiJson } from "@/lib/api";
+import { ApiError, apiJson } from "@/lib/api";
+import { BILLING_SETUP_REQUIRED } from "@/lib/billing";
 import { cn } from "@/lib/cn";
 import { type GithubRepoRow, githubConnectUrl, isGitHubConnectionRequired } from "@/lib/github";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 type FrameworkSummary = {
   id: string;
@@ -857,6 +859,16 @@ export function ConnectProjectModal({ open, onClose, onCreated }: Props) {
                 >
                   {t("github.connect")}
                 </button>
+              </div>
+            ) : error instanceof ApiError && error.code === BILLING_SETUP_REQUIRED ? (
+              <div role="alert" className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+                <p className="text-sm font-medium text-neutral-900">{t("billing.setupRequired")}</p>
+                <Link
+                  to="/billing"
+                  className="mt-3 inline-flex h-9 items-center rounded-lg bg-neutral-900 px-4 text-xs font-semibold text-white no-underline transition-colors hover:bg-neutral-800"
+                >
+                  {t("billing.setupRequiredLink")}
+                </Link>
               </div>
             ) : (
               <p className="text-sm text-red-600">{error.message}</p>

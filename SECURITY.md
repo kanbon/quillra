@@ -73,6 +73,15 @@ the E2B account and API key, review any custom template, keep Quillra's data
 volume private, and keep the Docker socket and host filesystem out of the
 control-plane container.
 
+## Billing
+
+The Stripe secret key and webhook signing secret are instance settings and are
+encrypted at rest like the other credentials. Quillra never sees card data:
+payment methods are entered on Stripe's hosted pages. The webhook endpoint
+accepts only requests with a valid Stripe signature over the raw body. Billing
+endpoints are closed to client sessions, and the overview and the manual
+invoicing run are owner-only.
+
 ## Member drafts
 
 Each project member works in a private draft with its own working copy,
