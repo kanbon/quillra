@@ -23,6 +23,7 @@
  */
 
 import { Hono } from "hono";
+import { memberWorkspaceId } from "../../services/member-workspace.js";
 import {
   discardAndReset,
   fastForwardPull,
@@ -38,9 +39,10 @@ export const syncRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Forbidden" }, 403);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     if (m.role === "client") return c.json({ error: "Forbidden" }, 403);
     try {
-      const status = await getSyncStatus(projectId);
+      const status = await getSyncStatus(workspaceId);
       return c.json(status);
     } catch (e) {
       return c.json({ error: e instanceof Error ? e.message : "Sync status failed" }, 500);
@@ -52,9 +54,10 @@ export const syncRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Forbidden" }, 403);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     if (m.role === "client") return c.json({ error: "Forbidden" }, 403);
     try {
-      const result = await fastForwardPull(projectId);
+      const result = await fastForwardPull(workspaceId);
       return c.json(result);
     } catch (e) {
       return c.json({ error: e instanceof Error ? e.message : "Pull failed" }, 500);
@@ -66,9 +69,10 @@ export const syncRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Forbidden" }, 403);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     if (m.role === "client") return c.json({ error: "Forbidden" }, 403);
     try {
-      const result = await mergeRemote(projectId, {
+      const result = await mergeRemote(workspaceId, {
         name: r.user.name ?? r.user.email ?? "Quillra user",
         email: r.user.email ?? "noreply@quillra.app",
       });
@@ -83,9 +87,10 @@ export const syncRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Forbidden" }, 403);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     if (m.role === "client") return c.json({ error: "Forbidden" }, 403);
     try {
-      await discardAndReset(projectId);
+      await discardAndReset(workspaceId);
       return c.json({ ok: true });
     } catch (e) {
       return c.json({ error: e instanceof Error ? e.message : "Discard failed" }, 500);

@@ -114,6 +114,9 @@ async function createPreviewApp() {
   return { app, previewStatus };
 }
 
+// Preview state is keyed by the requesting member's private draft workspace.
+const WORKSPACE_ID = "project-1.editor-1";
+
 describe("preview start", () => {
   it("skips the redundant workspace install and lets the isolated preview install once", async () => {
     const { app } = await createPreviewApp();
@@ -127,8 +130,14 @@ describe("preview start", () => {
       port: 4_321,
       previewLabel: "Vite",
     });
+    expect(workspaceMocks.runInProjectLock).toHaveBeenCalledWith(
+      WORKSPACE_ID,
+      expect.any(Function),
+      expect.objectContaining({ id: "project-1", githubBindingGeneration: 1 }),
+    );
+    expect(workspaceMocks.projectRepoPath).toHaveBeenCalledWith(WORKSPACE_ID);
     expect(workspaceMocks.ensureRepoCloned).toHaveBeenCalledWith(
-      "project-1",
+      WORKSPACE_ID,
       "example/site",
       "main",
       {
@@ -136,11 +145,12 @@ describe("preview start", () => {
       },
     );
     expect(workspaceMocks.startDevPreview).toHaveBeenCalledWith(
-      "project-1",
+      WORKSPACE_ID,
       path.join(tempDirectory, "repo"),
       null,
       1,
     );
+    expect(workspaceMocks.getPreviewAddress).toHaveBeenCalledWith(WORKSPACE_ID, 4_321);
     expect(workspaceMocks.stopPreview).not.toHaveBeenCalled();
   });
 
@@ -223,7 +233,7 @@ describe("preview start", () => {
         exitCode: null,
         signalCode: null,
       });
-      previewStatus.setPreviewStatus("project-1", stage, "Preparing the secure preview");
+      previewStatus.setPreviewStatus(WORKSPACE_ID, stage, "Preparing the secure preview");
 
       const response = await app.request("/projects/project-1/preview-meta");
 
@@ -242,7 +252,7 @@ describe("preview start", () => {
   it("preserves a terminal preview error reported by the lifecycle owner", async () => {
     const { app, previewStatus } = await createPreviewApp();
     workspaceMocks.startDevPreview.mockImplementationOnce(async () => {
-      previewStatus.setPreviewStatus("project-1", "error", "Dev server exited with code 1");
+      previewStatus.setPreviewStatus(WORKSPACE_ID, "error", "Dev server exited with code 1");
       throw new Error("The E2B dev server exited during startup with code 1.");
     });
 
@@ -252,7 +262,7 @@ describe("preview start", () => {
     await expect(response.json()).resolves.toEqual({
       error: "The E2B dev server exited during startup with code 1.",
     });
-    expect(previewStatus.getPreviewStatus("project-1")).toMatchObject({
+    expect(previewStatus.getPreviewStatus(WORKSPACE_ID)).toMatchObject({
       stage: "error",
       message: "Dev server exited with code 1",
     });
@@ -260,7 +270,7 @@ describe("preview start", () => {
 
   it("does not let a stale request overwrite the replacement preview status", async () => {
     const { app, previewStatus } = await createPreviewApp();
-    previewStatus.setPreviewStatus("project-1", "ready", "Current preview");
+    previewStatus.setPreviewStatus(WORKSPACE_ID, "ready", "Current preview");
     workspaceMocks.runInProjectLock.mockRejectedValueOnce(
       new Error("The project GitHub repository changed while this request was running."),
     );
@@ -268,7 +278,7 @@ describe("preview start", () => {
     const response = await app.request("/projects/project-1/preview", { method: "POST" });
 
     expect(response.status).toBe(500);
-    expect(previewStatus.getPreviewStatus("project-1")).toMatchObject({
+    expect(previewStatus.getPreviewStatus(WORKSPACE_ID)).toMatchObject({
       stage: "ready",
       message: "Current preview",
     });

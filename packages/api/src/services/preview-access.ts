@@ -1,3 +1,4 @@
+import { parseWorkspaceId } from "./member-workspace.js";
 import { getProjectByPort } from "./preview-status.js";
 
 export type PreviewIdentity = {
@@ -6,6 +7,7 @@ export type PreviewIdentity = {
 };
 
 export type PreviewAccessResult =
+  /** `projectId` is the workspace id the preview is registered under. */
   | { ok: true; port: number; projectId: string }
   | { ok: false; reason: "unauthorized" | "invalid-port" | "not-found" };
 
@@ -43,12 +45,24 @@ export async function resolvePreviewAccess(
   const projectId = dependencies.projectForPort(port);
   if (!projectId) return { ok: false, reason: "not-found" };
 
+  // A preview belongs to one member's draft. Only that member may open it,
+  // and only while they still belong to the project.
+  let workspace: ReturnType<typeof parseWorkspaceId>;
+  try {
+    workspace = parseWorkspaceId(projectId);
+  } catch {
+    return { ok: false, reason: "not-found" };
+  }
+  if (workspace.userId !== null && workspace.userId !== identity.userId) {
+    return { ok: false, reason: "not-found" };
+  }
+
   if (identity.clientProjectId !== null) {
-    return identity.clientProjectId === projectId
+    return identity.clientProjectId === workspace.projectId
       ? { ok: true, port, projectId }
       : { ok: false, reason: "not-found" };
   }
 
-  const isMember = await dependencies.isProjectMember(identity.userId, projectId);
+  const isMember = await dependencies.isProjectMember(identity.userId, workspace.projectId);
   return isMember ? { ok: true, port, projectId } : { ok: false, reason: "not-found" };
 }

@@ -28,11 +28,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { eq } from "drizzle-orm";
+import type { SimpleGit } from "simple-git";
 import { db } from "../db/index.js";
 import { projects } from "../db/schema.js";
 import { buildConflictResolverCanUseTool } from "./agent-permissions.js";
 import { createSafeSdkEnv } from "./child-process-env.js";
 import { getInstanceSetting } from "./instance-settings.js";
+import { workspaceProjectId } from "./member-workspace.js";
 import {
   authenticatedGitForProject,
   ensureRepoCloned,
@@ -71,7 +73,13 @@ export type SyncStatus =
       localChanges: LocalFileChange[];
     };
 
-async function loadProject(projectId: string) {
+/**
+ * Every function here works on one member's draft, named by a workspace id
+ * (see services/member-workspace.ts). The project row supplies the repository
+ * and branch; locks, clone and Git operations use the workspace id.
+ */
+async function loadProject(workspaceId: string) {
+  const projectId = workspaceProjectId(workspaceId);
   const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
   if (!p) throw new Error("Project not found");
   return p;
@@ -91,15 +99,19 @@ function mapPorcelainStatus(code: string): LocalFileChange["status"] {
  * `git fetch` against origin before comparing so the answer isn't stale.
  * Safe to call often; the result is a snapshot, not a mutation.
  */
-export async function getSyncStatus(projectId: string): Promise<SyncStatus> {
-  const p = await loadProject(projectId);
-  const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+export async function getSyncStatus(workspaceId: string): Promise<SyncStatus> {
+  const p = await loadProject(workspaceId);
+  const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
     expectedBindingGeneration: p.githubBindingGeneration,
   });
   return runInProjectLock(
-    p.id,
+    workspaceId,
     async () => {
-      const networkGit = await authenticatedGitForProject(p.id, repoPath, p.githubRepoFullName);
+      const networkGit = await authenticatedGitForProject(
+        workspaceId,
+        repoPath,
+        p.githubRepoFullName,
+      );
       const g = simpleGitForProject(repoPath);
 
       try {
@@ -189,15 +201,19 @@ type GitActor = { name: string; email: string };
  * Fast-forward silently when the working tree is clean. Used after a
  * behind-no-local-changes sync status.
  */
-export async function fastForwardPull(projectId: string): Promise<{ pulled: number }> {
-  const p = await loadProject(projectId);
-  const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+export async function fastForwardPull(workspaceId: string): Promise<{ pulled: number }> {
+  const p = await loadProject(workspaceId);
+  const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
     expectedBindingGeneration: p.githubBindingGeneration,
   });
   return runInProjectLock(
-    p.id,
+    workspaceId,
     async () => {
-      const networkGit = await authenticatedGitForProject(p.id, repoPath, p.githubRepoFullName);
+      const networkGit = await authenticatedGitForProject(
+        workspaceId,
+        repoPath,
+        p.githubRepoFullName,
+      );
       await networkGit.fetch("origin", p.defaultBranch);
       const g = simpleGitForProject(repoPath);
       const before = (await g.revparse(["HEAD"])).trim();
@@ -217,15 +233,19 @@ export async function fastForwardPull(projectId: string): Promise<{ pulled: numb
  * Throw away local changes and hard-reset onto origin. Called when the
  * user picks "Discard my changes" in the sync modal.
  */
-export async function discardAndReset(projectId: string): Promise<void> {
-  const p = await loadProject(projectId);
-  const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+export async function discardAndReset(workspaceId: string): Promise<void> {
+  const p = await loadProject(workspaceId);
+  const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
     expectedBindingGeneration: p.githubBindingGeneration,
   });
   await runInProjectLock(
-    p.id,
+    workspaceId,
     async () => {
-      const networkGit = await authenticatedGitForProject(p.id, repoPath, p.githubRepoFullName);
+      const networkGit = await authenticatedGitForProject(
+        workspaceId,
+        repoPath,
+        p.githubRepoFullName,
+      );
       await networkGit.fetch("origin", p.defaultBranch);
       const g = simpleGitForProject(repoPath);
       await g.reset(["--hard", `origin/${p.defaultBranch}`]);
@@ -251,15 +271,19 @@ export type MergeOutcome =
  * can't produce a clean tree either, return the conflicted file list so
  * the UI can surface them.
  */
-export async function mergeRemote(projectId: string, actor: GitActor): Promise<MergeOutcome> {
-  const p = await loadProject(projectId);
-  const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+export async function mergeRemote(workspaceId: string, actor: GitActor): Promise<MergeOutcome> {
+  const p = await loadProject(workspaceId);
+  const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
     expectedBindingGeneration: p.githubBindingGeneration,
   });
   return runInProjectLock(
-    p.id,
+    workspaceId,
     async () => {
-      const networkGit = await authenticatedGitForProject(p.id, repoPath, p.githubRepoFullName);
+      const networkGit = await authenticatedGitForProject(
+        workspaceId,
+        repoPath,
+        p.githubRepoFullName,
+      );
       const g = simpleGitForProject(repoPath, actor);
       await networkGit.fetch("origin", p.defaultBranch);
 
@@ -285,49 +309,68 @@ export async function mergeRemote(projectId: string, actor: GitActor): Promise<M
         await g.raw(["commit", "-m", "WIP: merging remote changes", "--allow-empty"]);
       }
 
-      try {
-        await g.raw(["merge", "--no-ff", "--no-edit", remoteRef]);
-        const head = (await g.revparse(["HEAD"])).trim();
-        return { state: "merged_clean", commitSha: head };
-      } catch {
-        // Merge stopped on conflicts. Hand to the resolver agent.
-      }
-
-      const conflicted = (await g.raw(["diff", "--name-only", "--diff-filter=U"]))
-        .split("\n")
-        .filter(Boolean);
-
-      if (conflicted.length === 0) {
-        // Merge failed for some other reason; abort and bail loudly.
-        await g.raw(["merge", "--abort"]).catch(() => undefined);
-        return {
-          state: "conflicts_unresolved",
-          conflictedFiles: [],
-          message: "Merge failed for an unknown reason. Please resolve manually.",
-        };
-      }
-
-      const resolved = await resolveMergeConflictsWithOpus({
-        repoPath,
-        conflictedFiles: conflicted,
-      });
-
-      if (!resolved.ok) {
-        // Leave the merge in its conflicted state so an admin can inspect.
-        return {
-          state: "conflicts_unresolved",
-          conflictedFiles: conflicted,
-          message: resolved.reason,
-        };
-      }
-
-      // Resolver staged the files; we commit with the configured actor.
-      await g.raw(["commit", "-m", "chore: resolve merge conflicts", "--no-edit"]);
-      const head = (await g.revparse(["HEAD"])).trim();
-      return { state: "conflicts_resolved", commitSha: head, resolvedFiles: conflicted };
+      return mergeRemoteRef(g, repoPath, remoteRef);
     },
     p,
   );
+}
+
+/**
+ * Merge an already fetched remote ref into the current, committed branch.
+ * Conflicts go to the resolver agent. With `abortOnFailure` an unresolved
+ * merge is rolled back, so the working copy stays exactly as it was.
+ */
+export async function mergeRemoteRef(
+  g: SimpleGit,
+  repoPath: string,
+  remoteRef: string,
+  options: { abortOnFailure?: boolean } = {},
+): Promise<MergeOutcome> {
+  // Git reports a conflicted merge on stdout with exit code 1, which the Git
+  // client does not treat as an error. The outcome is therefore read from the
+  // repository itself, never from whether the command threw.
+  await g.raw(["merge", "--no-ff", "--no-edit", remoteRef]).catch(() => undefined);
+
+  const conflicted = (await g.raw(["diff", "--name-only", "--diff-filter=U"]))
+    .split("\n")
+    .filter(Boolean);
+
+  if (conflicted.length === 0) {
+    const missing = Number((await g.raw(["rev-list", "--count", `HEAD..${remoteRef}`])).trim());
+    if (missing === 0) {
+      const head = (await g.revparse(["HEAD"])).trim();
+      return { state: "merged_clean", commitSha: head };
+    }
+    // Merge failed for some other reason; abort and bail loudly.
+    await g.raw(["merge", "--abort"]).catch(() => undefined);
+    return {
+      state: "conflicts_unresolved",
+      conflictedFiles: [],
+      message: "Merge failed for an unknown reason. Please resolve manually.",
+    };
+  }
+
+  const resolved = await resolveMergeConflictsWithOpus({
+    repoPath,
+    conflictedFiles: conflicted,
+  });
+
+  if (!resolved.ok) {
+    if (options.abortOnFailure) {
+      await g.raw(["merge", "--abort"]).catch(() => undefined);
+    }
+    // Otherwise the merge stays in its conflicted state so an admin can inspect.
+    return {
+      state: "conflicts_unresolved",
+      conflictedFiles: conflicted,
+      message: resolved.reason,
+    };
+  }
+
+  // Resolver staged the files; we commit with the configured actor.
+  await g.raw(["commit", "-m", "chore: resolve merge conflicts", "--no-edit"]);
+  const head = (await g.revparse(["HEAD"])).trim();
+  return { state: "conflicts_resolved", commitSha: head, resolvedFiles: conflicted };
 }
 
 /**

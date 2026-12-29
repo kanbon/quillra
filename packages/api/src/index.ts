@@ -48,6 +48,7 @@ import { setupRouter } from "./routes/setup.js";
 import { getTeamSessionFromCookie, teamLoginRouter } from "./routes/team-login.js";
 import { teamRouter } from "./routes/team.js";
 import { resolveListenHost } from "./services/listen-host.js";
+import { workspaceProjectId } from "./services/member-workspace.js";
 import { resolvePreviewAccess } from "./services/preview-access.js";
 import { previewBootHtml } from "./services/preview-boot.js";
 import {
@@ -298,7 +299,7 @@ app.get("/api/preview-status", async (c) => {
 
 function previewEditorUrl(projectId: string): string {
   const base = process.env.BETTER_AUTH_URL ?? `http://localhost:${process.env.PORT ?? 3000}`;
-  return new URL(`/p/${encodeURIComponent(projectId)}`, base).toString();
+  return new URL(`/p/${encodeURIComponent(workspaceProjectId(projectId))}`, base).toString();
 }
 
 app.get("/api/session", async (c) => {

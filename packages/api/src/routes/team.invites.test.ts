@@ -532,7 +532,10 @@ describe("project invite authorization", () => {
       [now],
     );
     const app = teamApp(teamRouter);
-    const capability = issuePreviewCapability("project-1", 4173);
+    // Capabilities belong to one member's draft workspace. Removing member-1
+    // must not touch the owner's preview in the same project.
+    const capability = issuePreviewCapability("project-1.member-1", 4173);
+    const ownerCapability = issuePreviewCapability("project-1.owner-1", 4174);
 
     expect(
       (
@@ -543,7 +546,7 @@ describe("project invite authorization", () => {
     ).toBe(404);
     expect(resolvePreviewCapability("4173", capability.token)).toMatchObject({
       ok: true,
-      projectId: "project-1",
+      projectId: "project-1.member-1",
     });
 
     expect(
@@ -554,6 +557,10 @@ describe("project invite authorization", () => {
       ).status,
     ).toBe(204);
     expect(resolvePreviewCapability("4173", capability.token)).toEqual({ ok: false });
+    expect(resolvePreviewCapability("4174", ownerCapability.token)).toMatchObject({
+      ok: true,
+      projectId: "project-1.owner-1",
+    });
   });
 
   it("cancels active member writers and invalidates stale role checks on role change and removal", async () => {

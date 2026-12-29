@@ -51,6 +51,7 @@ import { getClientSessionFromCookie } from "../routes/clients.js";
 import { clientSessionCanAccessProject } from "../routes/projects/shared.js";
 import { getTeamSessionFromCookie } from "../routes/team-login.js";
 import { runProjectAgent } from "../services/agent.js";
+import { memberWorkspaceId } from "../services/member-workspace.js";
 import { claimMigrationRun } from "../services/migration-run-lock.js";
 import { projectWriterAuthorizationEpoch } from "../services/project-workspace-lifecycle.js";
 import {
@@ -425,6 +426,8 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
           agentSessionId = conv.agentSessionId ?? null;
         }
 
+        // Each member works in a private draft of the project.
+        const workspaceId = memberWorkspaceId(projectId, wsUser.id);
         let repoPath: string;
         const preparedBinding = {
           githubRepoFullName: p.githubRepoFullName,
@@ -435,7 +438,9 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
         let preSyncFingerprint: string | null = null;
         let syncFingerprintReliable = true;
         try {
-          preSyncFingerprint = await existingProjectWorktreeFingerprint(projectRepoPath(p.id));
+          preSyncFingerprint = await existingProjectWorktreeFingerprint(
+            projectRepoPath(workspaceId),
+          );
         } catch (error) {
           syncFingerprintReliable = false;
           console.warn("[chat] could not fingerprint worktree before repository sync:", error);
@@ -446,7 +451,7 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
           // the agent had even decided whether a command was necessary.
           // Commands that need dependencies install them in the isolated E2B
           // workspace; the preview owns its separate dependency cache.
-          repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+          repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
             expectedBindingGeneration: p.githubBindingGeneration,
           });
         } catch (e) {
@@ -927,7 +932,7 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
         // aggregated cost + wall-clock duration for the cost checkpoint.
         const runAgentOnce = (prompt: string) =>
           runInProjectLock(
-            projectId,
+            workspaceId,
             async () => {
               let runText = "";
               let runToolCount = 0;
@@ -941,6 +946,7 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
                 prompt,
                 role,
                 projectId,
+                workspaceId,
                 githubBindingGeneration: p.githubBindingGeneration,
                 userId: wsUser.id,
                 authorizationEpoch,
@@ -1111,7 +1117,7 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
         let continueSuggested = false;
         let workspaceChanged = repositorySyncChanged;
         await runInProjectLock(
-          projectId,
+          workspaceId,
           async () => {
             let beforeFingerprint: string | null = null;
             try {

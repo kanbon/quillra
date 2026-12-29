@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { simpleGit } from "simple-git";
-import { projects } from "../db/app-schema.js";
+import { projectSandboxes, projects } from "../db/app-schema.js";
 import { db } from "../db/index.js";
 import { ensureProjectDirectory, ensureProjectGitExclude } from "../lib/project-files.js";
 import { createSafeChildEnv } from "./child-process-env.js";
@@ -33,6 +33,12 @@ import {
 } from "./git-config-sanitizer.js";
 import type { GithubContentsPermission } from "./github-app.js";
 import { requireGithubAppBotIdentity } from "./github-app.js";
+import {
+  isMemberWorkspaceOf,
+  memberWorkspaceId,
+  parseWorkspaceId,
+  workspaceProjectId,
+} from "./member-workspace.js";
 import {
   issuePreviewCapability,
   issuePreviewHandoff,
@@ -140,13 +146,95 @@ export function workspaceRoot(): string {
   return fs.realpathSync.native(path.resolve(dir));
 }
 
-function projectWorkspacePath(projectId: string): string {
+/**
+ * Throughout this module a `projectId` parameter is a workspace id (see
+ * services/member-workspace.ts): `<projectId>.<userId>` names one member's
+ * private draft, and a bare project id names the project as a whole. Locks,
+ * previews, sandboxes and paths are keyed by the workspace id. Database rows,
+ * GitHub tokens and the deletion marker belong to the project.
+ *
+ * On disk a project owns one directory, and each draft lives below it:
+ *   <workspaces>/<projectId>/members/<userId>/repo
+ * Removing the project directory therefore removes every draft.
+ */
+const MEMBER_WORKSPACES_DIR = "members";
+
+function projectWorkspacePath(workspaceId: string): string {
+  let parsed: ReturnType<typeof parseWorkspaceId>;
+  try {
+    parsed = parseWorkspaceId(workspaceId);
+  } catch {
+    throw new Error("Invalid project workspace path");
+  }
+  const { projectId, userId } = parsed;
   const root = path.resolve(workspaceRoot());
   const projectDir = path.resolve(root, projectId);
   if (projectDir === root || path.dirname(projectDir) !== root) {
     throw new Error("Invalid project workspace path");
   }
-  return projectDir;
+  if (userId === null) return projectDir;
+  const membersDir = path.join(projectDir, MEMBER_WORKSPACES_DIR);
+  const memberDir = path.resolve(membersDir, userId);
+  if (path.dirname(memberDir) !== membersDir) {
+    throw new Error("Invalid member workspace path");
+  }
+  return memberDir;
+}
+
+/**
+ * Every draft workspace known for a project: directories on disk, previews
+ * and queued work in this process, and sandbox rows. Project deletion and
+ * repository rebinding use it to reach all members' drafts.
+ */
+async function memberWorkspaceIdsForProject(projectId: string): Promise<string[]> {
+  const ids = new Set<string>(memberWorkspaceIdsInMemory(projectId));
+  const membersDir = path.join(projectWorkspacePath(projectId), MEMBER_WORKSPACES_DIR);
+  try {
+    for (const entry of fs.readdirSync(membersDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      try {
+        ids.add(memberWorkspaceId(projectId, entry.name));
+      } catch {
+        // Not a member directory Quillra created; the project-level cleanup
+        // removes it together with the project directory.
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  try {
+    const sandboxes = await db
+      .select({ workspaceId: projectSandboxes.workspaceId })
+      .from(projectSandboxes)
+      .where(eq(projectSandboxes.projectId, projectId));
+    for (const { workspaceId } of sandboxes) {
+      if (isMemberWorkspaceOf(workspaceId, projectId)) ids.add(workspaceId);
+    }
+  } catch (error) {
+    console.warn(`[workspace] could not list sandboxes for ${projectId}:`, error);
+  }
+  return [...ids];
+}
+
+function memberWorkspaceIdsInMemory(projectId: string): string[] {
+  const ids = new Set<string>();
+  for (const keys of [
+    previewProcesses.keys(),
+    activePreviewLaunches.keys(),
+    previewStartQueues.keys(),
+    previewLogs.keys(),
+    repoOpQueue.keys(),
+  ]) {
+    for (const key of keys) {
+      if (isMemberWorkspaceOf(key, projectId)) ids.add(key);
+    }
+  }
+  return [...ids];
+}
+
+/** True when the id names a whole project, so an operation covers all its drafts. */
+function isWholeProject(workspaceId: string): boolean {
+  return parseWorkspaceId(workspaceId).userId === null;
 }
 
 export function projectRepoPath(projectId: string): string {
@@ -163,7 +251,7 @@ async function projectFence(
   const [row] = await db
     .select({ githubBindingGeneration: projects.githubBindingGeneration })
     .from(projects)
-    .where(eq(projects.id, projectId))
+    .where(eq(projects.id, workspaceProjectId(projectId)))
     .limit(1);
   if (!row) throw new Error("Project not found");
   return { projectId, githubBindingGeneration: row.githubBindingGeneration };
@@ -176,14 +264,22 @@ async function assertCurrentProjectFence(fence: E2BProjectFence): Promise<void> 
   }
 }
 
-function projectWorkspaceBlocked(projectId: string): boolean {
-  return (resettingProjects.get(projectId) ?? 0) > 0 || deletingProjects.has(projectId);
+function projectIsBeingDeleted(workspaceId: string): boolean {
+  return deletingProjects.has(workspaceProjectId(workspaceId));
 }
 
-function assertProjectWorkspaceAvailable(projectId: string): void {
-  if (projectWorkspaceBlocked(projectId)) {
+function projectWorkspaceBlocked(workspaceId: string): boolean {
+  return (
+    (resettingProjects.get(workspaceId) ?? 0) > 0 ||
+    (resettingProjects.get(workspaceProjectId(workspaceId)) ?? 0) > 0 ||
+    projectIsBeingDeleted(workspaceId)
+  );
+}
+
+function assertProjectWorkspaceAvailable(workspaceId: string): void {
+  if (projectWorkspaceBlocked(workspaceId)) {
     throw new Error(
-      deletingProjects.has(projectId)
+      projectIsBeingDeleted(workspaceId)
         ? "Project is being deleted"
         : "Project workspace is being reset",
     );
@@ -790,8 +886,10 @@ async function removeManagedProjectPath(target: string): Promise<void> {
 export function beginProjectDeletion(projectId: string): void {
   deletingProjects.add(projectId);
   blockProjectWritersForDeletion(projectId);
-  clearPreviewLogs(projectId);
-  stopPreview(projectId);
+  for (const workspaceId of [projectId, ...memberWorkspaceIdsInMemory(projectId)]) {
+    clearPreviewLogs(workspaceId);
+    stopPreview(workspaceId);
+  }
 }
 
 /** Undo the in-memory deletion marker when the database delete itself fails. */
@@ -800,19 +898,34 @@ export function cancelProjectDeletion(projectId: string): void {
   unblockProjectWritersAfterFailedDeletion(projectId);
 }
 
-/** Destroy all project-controlled remote state before rebind or DB deletion. */
+async function destroyWorkspaceExecution(
+  workspaceId: string,
+  expectedBindingGeneration: number,
+): Promise<void> {
+  await stopPreviewAndWait(workspaceId, expectedBindingGeneration);
+  await getDefaultE2BRuntime().destroyProject(
+    await projectFence(workspaceId, expectedBindingGeneration),
+  );
+  activePreviewLaunches.delete(workspaceId);
+  previewProcesses.delete(workspaceId);
+  lastPreviewExits.delete(workspaceId);
+  unregisterPreviewUpstream(workspaceId);
+}
+
+/**
+ * Destroy all remote state before rebind or DB deletion. Given a project id
+ * this covers every member's draft; given a member workspace id only that one.
+ */
 export async function destroyProjectExecution(
   projectId: string,
   expectedBindingGeneration: number,
 ): Promise<void> {
-  await stopPreviewAndWait(projectId, expectedBindingGeneration);
-  await getDefaultE2BRuntime().destroyProject(
-    await projectFence(projectId, expectedBindingGeneration),
-  );
-  activePreviewLaunches.delete(projectId);
-  previewProcesses.delete(projectId);
-  lastPreviewExits.delete(projectId);
-  unregisterPreviewUpstream(projectId);
+  const workspaceIds = isWholeProject(projectId)
+    ? [projectId, ...(await memberWorkspaceIdsForProject(projectId))]
+    : [projectId];
+  for (const workspaceId of workspaceIds) {
+    await destroyWorkspaceExecution(workspaceId, expectedBindingGeneration);
+  }
 }
 
 /**
@@ -832,6 +945,16 @@ export async function removeDeletedProjectWorkspace(
     console.warn(
       `[workspace] project writers did not stop before cleanup timeout for ${projectId}; cleanup will be retried`,
     );
+  }
+  // Quiesce every draft before the shared project directory disappears.
+  const memberWorkspaceIds = isWholeProject(projectId)
+    ? await memberWorkspaceIdsForProject(projectId)
+    : [];
+  for (const workspaceId of memberWorkspaceIds) {
+    await stopPreviewAndWait(workspaceId);
+    await (previewStartQueues.get(workspaceId) ?? Promise.resolve());
+    await stopPreviewAndWait(workspaceId);
+    await withRepoLock(workspaceId, async () => undefined);
   }
   await stopPreviewAndWait(projectId);
   await (previewStartQueues.get(projectId) ?? Promise.resolve());
@@ -927,24 +1050,56 @@ export function sweepOrphanedProjectWorkspaces(
     .map((entry) => scheduleDeletedProjectWorkspaceCleanup(entry.name));
 }
 
-/** Remove cloned workspace so the next ensureRepoCloned does a fresh clone (repo or branch change). */
+async function clearWorkspaceClone(workspaceId: string, writerTimeoutMs?: number): Promise<void> {
+  resettingProjects.set(workspaceId, (resettingProjects.get(workspaceId) ?? 0) + 1);
+  beginProjectWriterReset(workspaceId);
+  try {
+    if (!(await cancelAndWaitForProjectWriters(workspaceId, writerTimeoutMs))) {
+      throw new Error(`Project writers are still active for ${workspaceId}`);
+    }
+    await stopPreviewAndWait(workspaceId);
+    await (previewStartQueues.get(workspaceId) ?? Promise.resolve());
+    await stopPreviewAndWait(workspaceId);
+    await getDefaultE2BRuntime().destroyProject(await projectFence(workspaceId));
+    await withRepoLock(workspaceId, async () => {
+      // A project id removes the legacy shared clone; member drafts keep
+      // their own directory so only the clone inside it goes.
+      await removeManagedProjectPath(projectRepoPath(workspaceId));
+    });
+  } finally {
+    const remaining = (resettingProjects.get(workspaceId) ?? 1) - 1;
+    if (remaining > 0) resettingProjects.set(workspaceId, remaining);
+    else resettingProjects.delete(workspaceId);
+    endProjectWriterReset(workspaceId);
+  }
+}
+
+/**
+ * Remove cloned workspaces so the next ensureRepoCloned does a fresh clone.
+ * A project id (repository or branch change) resets every member's draft and
+ * blocks the whole project meanwhile; a member workspace id resets one draft.
+ */
 export async function clearProjectRepoClone(
   projectId: string,
   writerTimeoutMs?: number,
   afterClear?: () => Promise<void>,
 ): Promise<void> {
+  if (!isWholeProject(projectId)) {
+    await clearWorkspaceClone(projectId, writerTimeoutMs);
+    await afterClear?.();
+    return;
+  }
   resettingProjects.set(projectId, (resettingProjects.get(projectId) ?? 0) + 1);
   beginProjectWriterReset(projectId);
   try {
     if (!(await cancelAndWaitForProjectWriters(projectId, writerTimeoutMs))) {
       throw new Error(`Project writers are still active for ${projectId}`);
     }
-    await stopPreviewAndWait(projectId);
-    await (previewStartQueues.get(projectId) ?? Promise.resolve());
-    await stopPreviewAndWait(projectId);
-    await getDefaultE2BRuntime().destroyProject(await projectFence(projectId));
+    for (const workspaceId of await memberWorkspaceIdsForProject(projectId)) {
+      await clearWorkspaceClone(workspaceId, writerTimeoutMs);
+    }
+    await clearWorkspaceClone(projectId, writerTimeoutMs);
     await withRepoLock(projectId, async () => {
-      await removeManagedProjectPath(projectRepoPath(projectId));
       await afterClear?.();
     });
   } finally {
@@ -953,6 +1108,19 @@ export async function clearProjectRepoClone(
     else resettingProjects.delete(projectId);
     endProjectWriterReset(projectId);
   }
+}
+
+/**
+ * Throw away one member's draft completely: preview, sandbox and working
+ * copy. Used when a member leaves the project.
+ */
+export async function removeMemberWorkspace(projectId: string, userId: string): Promise<void> {
+  const workspaceId = memberWorkspaceId(projectId, userId);
+  await clearWorkspaceClone(workspaceId);
+  await withRepoLock(workspaceId, async () => {
+    await removeManagedProjectPath(projectWorkspacePath(workspaceId));
+  });
+  clearPreviewLogs(workspaceId);
 }
 
 /**
@@ -1055,7 +1223,8 @@ export function runInProjectLock<T>(
   assertProjectWorkspaceAvailable(projectId);
   return withRepoLock(projectId, async () => {
     assertProjectWorkspaceAvailable(projectId);
-    if (expectedBinding) await assertProjectGithubBinding(projectId, expectedBinding);
+    if (expectedBinding)
+      await assertProjectGithubBinding(workspaceProjectId(projectId), expectedBinding);
     return op();
   });
 }
@@ -1196,11 +1365,38 @@ export async function authenticatedGitForProject(
   _githubRepoFullName: string,
   contents: GithubContentsPermission = "read",
 ) {
-  const access = await resolveProjectGitToken(projectId, contents);
+  const access = await resolveProjectGitToken(workspaceProjectId(projectId), contents);
   // Also scrubs credentials persisted by releases that embedded the token in
   // origin. Authentication for network commands is injected only in env.
   await scrubGitRemoteCredentials(repoPath, access.fullName);
   return simpleGitForNetwork(repoPath, access.token);
+}
+
+/**
+ * Before drafts were per member, a project had one shared working copy at
+ * `<workspaces>/<projectId>/repo`. The first member who opens the project
+ * after the upgrade takes it over as their draft, so unpublished changes are
+ * kept. The sandbox that belonged to the shared copy is destroyed.
+ */
+async function adoptSharedWorkingCopy(workspaceId: string, memberRepoPath: string): Promise<void> {
+  const { projectId, userId } = parseWorkspaceId(workspaceId);
+  if (userId === null) return;
+  const sharedRepoPath = projectRepoPath(projectId);
+  if (fs.existsSync(memberRepoPath) || !fs.existsSync(path.join(sharedRepoPath, ".git"))) return;
+
+  // The project-wide lock makes two members who arrive together take turns.
+  await withRepoLock(projectId, async () => {
+    if (fs.existsSync(memberRepoPath) || !fs.existsSync(path.join(sharedRepoPath, ".git"))) return;
+    await stopPreviewAndWait(projectId).catch(() => undefined);
+    try {
+      await getDefaultE2BRuntime().destroyProject(await projectFence(projectId));
+    } catch (error) {
+      console.warn(`[workspace] could not remove the shared sandbox of ${projectId}:`, error);
+    }
+    fs.mkdirSync(path.dirname(memberRepoPath), { recursive: true });
+    fs.renameSync(sharedRepoPath, memberRepoPath);
+    console.info(`[workspace] ${workspaceId} adopted the shared working copy of ${projectId}`);
+  });
 }
 
 async function prepareProjectRepository(
@@ -1215,18 +1411,19 @@ async function prepareProjectRepository(
   assertProjectWorkspaceAvailable(projectId);
   const dir = projectRepoPath(projectId);
   const gitDir = path.join(dir, ".git");
+  await adoptSharedWorkingCopy(projectId, dir);
 
   // Serialise every git touch per-project. Concurrent chat turns on
   // the same project would otherwise race on `.git/index.lock` and
   // one of them would die with a cryptic `File exists` message.
   await withRepoLock(projectId, async () => {
     assertProjectWorkspaceAvailable(projectId);
-    await assertProjectGithubBinding(projectId, {
+    await assertProjectGithubBinding(workspaceProjectId(projectId), {
       githubRepoFullName,
       defaultBranch: branch,
       githubBindingGeneration: opts.expectedBindingGeneration,
     });
-    const access = await resolveProjectGitToken(projectId, "read");
+    const access = await resolveProjectGitToken(workspaceProjectId(projectId), "read");
     const url = credentialFreeGithubUrl(access.fullName);
     if (fs.existsSync(gitDir)) {
       sweepStaleGitLocks(dir);
@@ -1309,7 +1506,7 @@ export async function ensureRepoCloned(
   // This prevents a deletion or repository rebind that happened while the
   // shared network request was running from leaking the prepared workspace.
   assertProjectWorkspaceAvailable(projectId);
-  await assertProjectGithubBinding(projectId, {
+  await assertProjectGithubBinding(workspaceProjectId(projectId), {
     githubRepoFullName,
     defaultBranch: branch,
     githubBindingGeneration: opts.expectedBindingGeneration,
@@ -1668,6 +1865,15 @@ export async function pushToGitHub(
   _githubRepoFullName: string,
   author?: { name: string | null; email: string | null } | null,
   commitMessage?: string | null,
+  /**
+   * Combines the member's committed draft with whatever others published
+   * since. Returning a message cancels the publish and leaves the draft
+   * committed locally.
+   */
+  integrateRemote?: (context: {
+    git: ReturnType<typeof simpleGitForProject>;
+    remoteRef: string;
+  }) => Promise<{ ok: true } | { ok: false; message: string }>,
 ): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
   // Always resolve a short-lived installation token via the GitHub App. We used
   // to accept an explicit `userToken` parameter here and the publish
@@ -1676,7 +1882,7 @@ export async function pushToGitHub(
   // of the App's bot identity and (b) exposed the user's broader
   // authorization to repos they didn't necessarily intend to push.
   // The exact-repository installation token is the right credential.
-  const access = await resolveProjectGitToken(projectId, "write");
+  const access = await resolveProjectGitToken(workspaceProjectId(projectId), "write");
 
   await scrubGitRemoteCredentials(repoPath, access.fullName);
   const networkGit = simpleGitForNetwork(repoPath, access.token);
@@ -1731,6 +1937,26 @@ export async function pushToGitHub(
       ok: true,
       message: `Published ${branch} to GitHub. Your host can deploy from this branch.`,
     };
+  }
+
+  // Each member publishes from a private draft, so the branch on GitHub has
+  // usually moved since this draft was last updated. Fetch it and merge it in
+  // before pushing; a plain push would be rejected as non-fast-forward.
+  await networkGit.fetch("origin", branch);
+  const behind = await g.log({ from: "HEAD", to: `origin/${branch}`, maxCount: 1 });
+  if (behind.total > 0) {
+    const ahead = await g.log({ from: `origin/${branch}`, to: "HEAD", maxCount: 1 });
+    if (ahead.total === 0) {
+      await g.raw(["merge", "--ff-only", `origin/${branch}`]);
+    } else if (integrateRemote) {
+      const integrated = await integrateRemote({ git: g, remoteRef: `origin/${branch}` });
+      if (!integrated.ok) return integrated;
+    } else {
+      return {
+        ok: false,
+        message: "The site changed on GitHub since this draft was started. Sync it first.",
+      };
+    }
   }
 
   const log = await g.log({ from: `origin/${branch}`, to: "HEAD", maxCount: 100 });

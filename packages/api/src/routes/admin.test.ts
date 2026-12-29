@@ -252,9 +252,13 @@ describe("instance invites", () => {
       );
     }
 
-    const affectedOne = issuePreviewCapability("project-1", 4173);
-    const affectedTwo = issuePreviewCapability("project-2", 4174);
-    const unaffected = issuePreviewCapability("project-3", 4175);
+    // Each member previews a private draft, so capabilities are keyed by the
+    // member's workspace id. Removing member-1 must leave the owner's preview
+    // in the same project alone.
+    const affectedOne = issuePreviewCapability("project-1.member-1", 4173);
+    const affectedTwo = issuePreviewCapability("project-2.member-1", 4174);
+    const unaffected = issuePreviewCapability("project-3.member-1", 4175);
+    const otherMember = issuePreviewCapability("project-1.owner-1", 4176);
     const owner = {
       id: "owner-1",
       name: "Owner",
@@ -289,7 +293,11 @@ describe("instance invites", () => {
     expect(resolvePreviewCapability("4174", affectedTwo.token)).toEqual({ ok: false });
     expect(resolvePreviewCapability("4175", unaffected.token)).toMatchObject({
       ok: true,
-      projectId: "project-3",
+      projectId: "project-3.member-1",
+    });
+    expect(resolvePreviewCapability("4176", otherMember.token)).toMatchObject({
+      ok: true,
+      projectId: "project-1.owner-1",
     });
     expect(
       await sqlGet(`SELECT count(*)::int AS count FROM "user" WHERE id = $1`, ["member-1"]),

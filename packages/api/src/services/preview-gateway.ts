@@ -4,6 +4,7 @@ import { getCookie } from "hono/cookie";
 import type { UpgradeWebSocket, WSContext } from "hono/ws";
 import { WebSocket as UpstreamWebSocket } from "ws";
 import { isE2BPreviewRelayUnavailable } from "./e2b-preview-relay.js";
+import { workspaceProjectId } from "./member-workspace.js";
 import { previewBootHtml } from "./preview-boot.js";
 import {
   consumeReservedPreviewHandoff,
@@ -397,7 +398,7 @@ export function createPreviewGateway<RawWebSocket>(
       }
       const statusUrl = "/.quillra/preview-status";
       const editorUrl = new URL(
-        `/p/${encodeURIComponent(reserved.projectId)}`,
+        `/p/${encodeURIComponent(workspaceProjectId(reserved.projectId))}`,
         config.controlOrigins[0],
       ).toString();
       const boot = new Response(
@@ -426,7 +427,7 @@ export function createPreviewGateway<RawWebSocket>(
       if (!isPreviewNavigation(c)) return c.text("Preview upstream is unavailable", 503);
       const statusUrl = "/.quillra/preview-status";
       const editorUrl = new URL(
-        `/p/${encodeURIComponent(active.projectId)}`,
+        `/p/${encodeURIComponent(workspaceProjectId(active.projectId))}`,
         config.controlOrigins[0],
       ).toString();
       return secureHostPreviewResponse(
@@ -473,7 +474,7 @@ export function createPreviewGateway<RawWebSocket>(
         if (!isPreviewNavigation(c)) return c.text("Preview upstream unavailable", 502);
         const statusUrl = "/.quillra/preview-status";
         const editorUrl = new URL(
-          `/p/${encodeURIComponent(active.projectId)}`,
+          `/p/${encodeURIComponent(workspaceProjectId(active.projectId))}`,
           config.controlOrigins[0],
         ).toString();
         return secureHostPreviewResponse(
@@ -508,7 +509,7 @@ export function createPreviewGateway<RawWebSocket>(
       setPreviewStatus(active.projectId, "starting", "Reconnecting to the preview…");
       const statusUrl = "/.quillra/preview-status";
       const editorUrl = new URL(
-        `/p/${encodeURIComponent(active.projectId)}`,
+        `/p/${encodeURIComponent(workspaceProjectId(active.projectId))}`,
         config.controlOrigins[0],
       ).toString();
       return secureHostPreviewResponse(

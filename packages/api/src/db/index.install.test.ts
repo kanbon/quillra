@@ -159,7 +159,11 @@ async function runtimeShape(tableName: string): Promise<TableShape> {
   );
 
   return {
-    columns: columns.map((column) => ({ ...column, type: normalizeType(column.type) })),
+    // Columns are compared by name. A column added by a later migration sits
+    // at the end of the table, wherever the schema file declares it.
+    columns: columns
+      .map((column) => ({ ...column, type: normalizeType(column.type) }))
+      .sort(byName),
     primaryKey: indexes.find((index) => index.primary)?.columns ?? [],
     indexes: indexes
       .filter((index) => !index.primary)
@@ -211,11 +215,13 @@ function declaredShape(table: PgTable): TableShape {
   });
 
   return {
-    columns: config.columns.map((column) => ({
-      name: column.name,
-      type: normalizeType(column.getSQLType()),
-      notNull: column.notNull,
-    })),
+    columns: config.columns
+      .map((column) => ({
+        name: column.name,
+        type: normalizeType(column.getSQLType()),
+        notNull: column.notNull,
+      }))
+      .sort(byName),
     primaryKey: primaryColumns.map((column) => column.name),
     indexes: [...explicitIndexes, ...columnUniqueIndexes, ...tableUniqueIndexes].sort(byName),
     foreignKeys: config.foreignKeys

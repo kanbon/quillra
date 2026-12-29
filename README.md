@@ -46,8 +46,9 @@ Quillra is the missing layer. Your repo stays the source of truth. Your client o
 The editing loop is chat on the left, live preview on the right. The client types what they want in plain language; the agent edits the real files in your repo; the preview reloads; they hit **Publish** and your existing CI deploys it.
 
 - **Chat-first editing**: describe changes in plain language, no Markdown, no file paths
-- **Live preview**: isolated per-project dev server that refreshes after edits. When it errors out, one click hands the error straight to the assistant
+- **Live preview**: isolated dev server per person and project that refreshes after edits. When it errors out, one click hands the error straight to the assistant
 - **Real Git history**: every change is a real commit, attributed and reviewable
+- **Private drafts**: each person edits and previews their own draft of the site; nothing reaches teammates or the live site until they publish, and publishing merges in what others published meanwhile
 - **Your existing pipeline**: Pages, Vercel, Netlify, Cloudflare, your VPS; Quillra never touches hosting
 
 ### Run it for real customers
@@ -114,7 +115,7 @@ Dev previews are detected from `package.json`, or you can set a custom command p
 You deploy **one Quillra control-plane container** on Railway, a VPS, an
 internal server, or another container host. There are no org tiers, only
 **projects** (one repo each) and **per-project** members. You do not need a root
-server: E2B supplies one isolated execution sandbox per project.
+server: E2B supplies one isolated execution sandbox per member draft of a project.
 
 | Variable | Purpose |
 |----------|---------|

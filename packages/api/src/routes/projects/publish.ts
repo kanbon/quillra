@@ -5,6 +5,8 @@ import { Hono } from "hono";
 import { db } from "../../db/index.js";
 import { projects } from "../../db/schema.js";
 import { getInstanceSetting } from "../../services/instance-settings.js";
+import { memberWorkspaceId } from "../../services/member-workspace.js";
+import { mergeRemoteRef } from "../../services/sync.js";
 import {
   authenticatedGitForProject,
   ensureRepoCloned,
@@ -22,15 +24,16 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
     try {
-      const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+      const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
         expectedBindingGeneration: p.githubBindingGeneration,
       });
       const wantSummary = c.req.query("summary") === "1";
       const snapshot = await runInProjectLock(
-        projectId,
+        workspaceId,
         async () => {
           const g = simpleGitForProject(repoPath);
           const status = await g.status();
@@ -132,10 +135,11 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
     if (!m) return c.json({ error: "Not found" }, 404);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
     try {
-      const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+      const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
         expectedBindingGeneration: p.githubBindingGeneration,
       });
 
@@ -157,7 +161,7 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
       };
 
       const snapshot = await runInProjectLock(
-        projectId,
+        workspaceId,
         async () => {
           const g = simpleGitForProject(repoPath);
           const status = await g.status();
@@ -247,27 +251,32 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
    * register that folder with the local exclude in ensureQuillraTempIgnored()
    * precisely so that chat scratch assets don't get nuked by a discard.
    *
-   * Permission: admin or editor. Clients can't
-   * discard published work they didn't author.
+   * Permission: any project member. Each member has a private draft, so a
+   * discard only removes that member's own unpublished changes.
    */
   .post("/:id/discard-changes", async (c) => {
     const r = await requireUser(c);
     if ("error" in r) return r.error;
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
-    if (!m || (m.role !== "admin" && m.role !== "editor")) {
-      return c.json({ error: "Only editors and admins can discard changes." }, 403);
+    if (!m) {
+      return c.json({ error: "You are not a member of this project." }, 403);
     }
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
     try {
-      const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+      const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
         expectedBindingGeneration: p.githubBindingGeneration,
       });
       await runInProjectLock(
-        projectId,
+        workspaceId,
         async () => {
-          const networkGit = await authenticatedGitForProject(p.id, repoPath, p.githubRepoFullName);
+          const networkGit = await authenticatedGitForProject(
+            workspaceId,
+            repoPath,
+            p.githubRepoFullName,
+          );
           // Make sure we know the latest state of the remote before resetting
           // onto it. Failure here is non-fatal, we can still hard-reset to
           // whatever HEAD's upstream was when we cloned.
@@ -316,6 +325,7 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
     if (!m || (m.role !== "admin" && m.role !== "editor")) {
       return c.json({ error: "Only editors and admins can cancel migrations." }, 403);
     }
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
     try {
@@ -330,12 +340,12 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
       // start fresh next time anyway.
       try {
         await runInProjectLock(
-          projectId,
+          workspaceId,
           async () => {
-            const repoPath = projectRepoPath(projectId);
+            const repoPath = projectRepoPath(workspaceId);
             if (fs.existsSync(path.join(repoPath, ".git"))) {
               const networkGit = await authenticatedGitForProject(
-                p.id,
+                workspaceId,
                 repoPath,
                 p.githubRepoFullName,
               );
@@ -365,21 +375,22 @@ export const publishRouter = new Hono<{ Variables: Variables }>()
     const m = await memberForProject(r.user.id, projectId);
     // Every project member can publish. Clients see the
     // button too: "I'm done, put it live" is the end of their workflow.
-    // The security boundary remains the per-role agent tool allow-list,
-    // publish itself is just a git push of whatever the agent already
-    // committed during chat.
+    // The security boundary remains the per-role agent tool allow-list.
+    // Publish commits this member's own draft, merges in whatever other
+    // members published meanwhile, and pushes the result.
     if (!m) {
       return c.json({ error: "You are not a member of this project." }, 403);
     }
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
     try {
-      const repoPath = await ensureRepoCloned(p.id, p.githubRepoFullName, p.defaultBranch, {
+      const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
         expectedBindingGeneration: p.githubBindingGeneration,
       });
 
       const diffSnapshot = await runInProjectLock(
-        projectId,
+        workspaceId,
         async () => {
           const g = simpleGitForProject(repoPath);
           const status = await g.status();
@@ -455,15 +466,26 @@ Output ONLY the commit message, nothing else.`,
       }
 
       const result = await runInProjectLock(
-        projectId,
+        workspaceId,
         () =>
           pushToGitHub(
-            p.id,
+            workspaceId,
             repoPath,
             p.defaultBranch,
             p.githubRepoFullName,
             { name: r.user.name ?? null, email: r.user.email ?? null },
             commitMessage,
+            async ({ git, remoteRef }) => {
+              const outcome = await mergeRemoteRef(git, repoPath, remoteRef, {
+                abortOnFailure: true,
+              });
+              if (outcome.state !== "conflicts_unresolved") return { ok: true };
+              return {
+                ok: false,
+                message:
+                  "Someone else published changes to the same part of the site, and they could not be combined with yours automatically. Your changes are still saved here. Ask the assistant to apply them again on top of the current site, or discard them.",
+              };
+            },
           ),
         p,
       );

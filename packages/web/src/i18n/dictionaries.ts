@@ -143,7 +143,8 @@ const enDict = {
     noDiff: "No diff available.",
     discard: "Discard all changes",
     discarding: "Discarding…",
-    discardConfirm: "Discard all {count} changes? This reverts the repo to match GitHub and cannot be undone.",
+    discardConfirm:
+      "Discard all {count} of your unpublished changes? Your draft goes back to the published site. Other people's work is not affected. This cannot be undone.",
   },
   presence: {
     viewing: "Viewing now",
@@ -1001,7 +1002,8 @@ export const de: Mirror<Dictionary> = {
     noDiff: "Kein Diff verfügbar.",
     discard: "Alle Änderungen verwerfen",
     discarding: "Wird verworfen…",
-    discardConfirm: "Alle {count} Änderungen verwerfen? Das Repo wird auf den Stand von GitHub zurückgesetzt und kann nicht rückgängig gemacht werden.",
+    discardConfirm:
+      "Alle {count} Ihrer unveröffentlichten Änderungen verwerfen? Ihr Entwurf wird auf den veröffentlichten Stand zurückgesetzt. Die Arbeit anderer bleibt unberührt. Das kann nicht rückgängig gemacht werden.",
   },
   presence: {
     viewing: "Sieht gerade zu",
