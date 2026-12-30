@@ -419,6 +419,39 @@ export function buildConflictResolverCanUseTool(workspaceRoot: string, conflicte
   };
 }
 
+/**
+ * Read-only access for analysis runs that must not change the project: only
+ * Read, Glob and Grep, confined to the workspace, and never Git metadata or
+ * hidden files such as `.env`.
+ */
+export function buildReadOnlyCanUseTool(workspaceRoot: string) {
+  return async (
+    toolName: string,
+    input: Record<string, unknown>,
+    callOpts: { toolUseID: string; signal: AbortSignal },
+  ): Promise<PermissionResult> => {
+    const id = callOpts.toolUseID;
+    if (toolName !== "Read" && toolName !== "Glob" && toolName !== "Grep") {
+      return { behavior: "deny", message: "This run can only read files.", toolUseID: id };
+    }
+    const canonical = canonicalFileToolPath(toolName, input, workspaceRoot);
+    if (canonical === undefined) {
+      return {
+        behavior: "deny",
+        message: "File tools are limited to this project workspace.",
+        toolUseID: id,
+      };
+    }
+    if (
+      typeof canonical === "string" &&
+      (isGitMetadataPath(canonical) || fixedSetupArea(canonical) === "hidden")
+    ) {
+      return { behavior: "deny", message: "This file is not readable here.", toolUseID: id };
+    }
+    return { behavior: "allow", toolUseID: id };
+  };
+}
+
 type ToolDecision = (
   toolName: string,
   input: Record<string, unknown>,

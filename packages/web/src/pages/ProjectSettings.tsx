@@ -42,6 +42,8 @@ export function ProjectSettingsPage() {
         githubRepoFullName: string;
         defaultBranch: string;
         previewDevCommand: string | null;
+        appDir: string | null;
+        previewConfigSource: "agent" | null;
         logoUrl: string | null;
         brandDisplayName: string | null;
         brandAccentColor: string | null;
@@ -185,6 +187,8 @@ export function ProjectSettingsPage() {
                 initialGithubInstallationId={projectQ.data?.githubInstallationId ?? null}
                 initialRepoFull={projectQ.data?.githubRepoFullName ?? ""}
                 initialBranch={projectQ.data?.defaultBranch ?? ""}
+                pinnedAppDir={projectQ.data?.appDir ?? null}
+                previewConfigSource={projectQ.data?.previewConfigSource ?? null}
                 repoFull={repoFull}
                 branch={branch}
                 nameVal={nameVal}

@@ -1,8 +1,10 @@
 import fs from "node:fs";
+import path from "node:path";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../../db/index.js";
 import { projects } from "../../db/schema.js";
+import { selectApp } from "../../services/app-detection.js";
 import { detectFramework } from "../../services/framework.js";
 import { memberWorkspaceId } from "../../services/member-workspace.js";
 import {
@@ -57,6 +59,11 @@ function coalescePreviewStart(
 
 type PreviewProject = typeof projects.$inferSelect;
 
+/** The preview settings a project fixes; everything else is detected. */
+function previewSettingsOf(project: Pick<PreviewProject, "previewDevCommand" | "appDir">) {
+  return { devCommand: project.previewDevCommand, appDir: project.appDir };
+}
+
 function launchProjectPreview(
   project: PreviewProject,
   workspaceId: string,
@@ -85,7 +92,7 @@ function launchProjectPreview(
         return await startDevPreview(
           workspaceId,
           repoPath,
-          project.previewDevCommand,
+          previewSettingsOf(project),
           project.githubBindingGeneration,
         );
       } catch (error) {
@@ -130,6 +137,68 @@ function queuePreviewRefresh(
 }
 
 export const previewRouter = new Hono<{ Variables: Variables }>()
+  /**
+   * What Quillra found in the repository: the folders that look like a
+   * website, which one it uses, and the command it starts. Shown in the
+   * project settings so an admin can see and pin the choice.
+   */
+  .get("/:id/preview/setup", async (c) => {
+    const r = await requireUser(c);
+    if ("error" in r) return r.error;
+    const projectId = c.req.param("id");
+    const m = await memberForProject(r.user.id, projectId);
+    if (!m) return c.json({ error: "Not found" }, 404);
+    if (m.role === "client") return c.json({ error: "Forbidden" }, 403);
+    const workspaceId = memberWorkspaceId(projectId, r.user.id);
+    const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+    if (!p) return c.json({ error: "Not found" }, 404);
+    const stored = {
+      pinnedAppDir: p.appDir,
+      customCommand: p.previewDevCommand,
+      configSource: p.previewConfigSource,
+    };
+    // Opening the settings must not clone anything. The repository is
+    // inspected only where this member's draft already exists, which it does
+    // as soon as they have opened the project in the editor.
+    const repoPath = projectRepoPath(workspaceId);
+    if (!fs.existsSync(path.join(repoPath, ".git"))) {
+      return c.json({
+        inspected: false,
+        appDir: p.appDir ?? "",
+        appDirSource: p.appDir ? "pinned" : "root",
+        ambiguous: false,
+        candidates: [],
+        commandLabel: null,
+        ...stored,
+      });
+    }
+    try {
+      const setup = await runInProjectLock(
+        workspaceId,
+        async () => {
+          const selection = selectApp(repoPath, p.appDir);
+          const dev = resolveDevCommand(repoPath, 0, previewSettingsOf(p));
+          return {
+            appDir: selection.appDir,
+            appDirSource: selection.source,
+            ambiguous: selection.ambiguous,
+            candidates: selection.candidates.map((candidate) => ({
+              dir: candidate.dir,
+              packageName: candidate.packageName,
+              framework: candidate.framework?.label ?? null,
+              hasDevScript: candidate.hasDevScript,
+            })),
+            commandLabel: dev.label,
+          };
+        },
+        p,
+      );
+      return c.json({ inspected: true, ...setup, ...stored });
+    } catch (error) {
+      console.error("[preview-setup] detection failed:", error);
+      return c.json({ error: "The repository could not be inspected." }, 500);
+    }
+  })
   .post("/:id/preview", async (c) => {
     const r = await requireUser(c);
     if ("error" in r) return r.error;
@@ -188,7 +257,7 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     let previewLabel = "-";
     const repo = projectRepoPath(workspaceId);
     if (readProjectPackageJson(repo)) {
-      previewLabel = resolveDevCommand(repo, port, p.previewDevCommand).label;
+      previewLabel = resolveDevCommand(repo, port, previewSettingsOf(p)).label;
     }
     return c.json(
       {
@@ -308,7 +377,7 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     let previewLabel = "-";
     const repo = projectRepoPath(workspaceId);
     if (readProjectPackageJson(repo)) {
-      previewLabel = resolveDevCommand(repo, port, p.previewDevCommand).label;
+      previewLabel = resolveDevCommand(repo, port, previewSettingsOf(p)).label;
     }
     const previewActive = isPreviewRoutable(workspaceId, port);
     const previewStage = getPreviewStatus(workspaceId).stage;
@@ -372,9 +441,9 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
       /* ignore */
     }
 
-    const fw = repoExists ? detectFramework(repoPath) : null;
+    const fw = repoExists ? detectFramework(repoPath, p.appDir) : null;
     const dev =
-      repoExists && hasPackageJson ? resolveDevCommand(repoPath, port, p.previewDevCommand) : null;
+      repoExists && hasPackageJson ? resolveDevCommand(repoPath, port, previewSettingsOf(p)) : null;
 
     const processInfo = getPreviewProcessInfo(workspaceId);
     const previewStatus = getPreviewStatus(workspaceId);
@@ -407,7 +476,7 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
         name: p.name,
         githubRepoFullName: p.githubRepoFullName,
         defaultBranch: p.defaultBranch,
-        previewDevCommandOverride: p.previewDevCommand,
+        previewDevCommandOverride: previewSettingsOf(p),
       },
       framework:
         fw && fw.id !== "unknown"

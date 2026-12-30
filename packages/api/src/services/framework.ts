@@ -8,6 +8,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { joinAppPath, selectApp } from "./app-detection.js";
 import { detectFromManifest, type FrameworkDef } from "./framework-registry.js";
 import { readProjectPackageJson } from "./project-manifest.js";
 
@@ -42,32 +43,49 @@ function defToInfo(def: FrameworkDef): FrameworkInfo {
   };
 }
 
-type CacheEntry = { mtimeMs: number; info: FrameworkInfo };
+type CacheEntry = { stamp: string; info: FrameworkInfo };
 const cache = new Map<string, CacheEntry>();
 
-function detect(repoPath: string): FrameworkInfo {
-  const packageJson = readProjectPackageJson(repoPath);
-  const def = detectFromManifest({ packageJson });
-  return def ? defToInfo(def) : UNKNOWN;
+function manifestStamp(directory: string): number {
+  try {
+    const info = fs.lstatSync(path.join(directory, "package.json"));
+    return info.isFile() && !info.isSymbolicLink() ? info.mtimeMs : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function fileStamp(file: string): number {
+  try {
+    return fs.lstatSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
 }
 
 /**
- * Detect the framework for a project repo. Cached by package.json mtime so
- * we re-check whenever dependencies change.
+ * Detect the framework of a project's site. In a workspace repository the
+ * site is one package (see services/app-detection.ts); its asset folder is
+ * returned relative to the repository root so uploads land inside the site.
+ * `pinnedAppDir` is the project's own setting and skips the detection.
+ *
+ * Cached per repository and setting, and refreshed whenever the root
+ * manifest, the workspace file or the site's manifest changes.
  */
-export function detectFramework(repoPath: string): FrameworkInfo {
-  const pkgPath = path.join(repoPath, "package.json");
-  let mtimeMs = 0;
-  try {
-    const info = fs.lstatSync(pkgPath);
-    if (info.isFile() && !info.isSymbolicLink()) mtimeMs = info.mtimeMs;
-  } catch {
-    // No package.json, still cache by repo path with mtime 0
+export function detectFramework(repoPath: string, pinnedAppDir?: string | null): FrameworkInfo {
+  const cacheKey = `${repoPath}\0${pinnedAppDir ?? ""}`;
+  const rootStamp = `${manifestStamp(repoPath)}:${fileStamp(path.join(repoPath, "pnpm-workspace.yaml"))}`;
+  const cached = cache.get(cacheKey);
+  if (cached?.stamp.startsWith(`${rootStamp}|`)) {
+    const [, appDir = "", appStamp] = cached.stamp.split("|");
+    if (String(manifestStamp(path.join(repoPath, appDir))) === appStamp) return cached.info;
   }
-  const cached = cache.get(repoPath);
-  if (cached && cached.mtimeMs === mtimeMs) return cached.info;
 
-  const info = detect(repoPath);
-  cache.set(repoPath, { mtimeMs, info });
+  const { appDir } = selectApp(repoPath, pinnedAppDir);
+  const appPath = appDir === "" ? repoPath : path.join(repoPath, appDir);
+  const def = detectFromManifest({ packageJson: readProjectPackageJson(appPath) });
+  const base = def ? defToInfo(def) : UNKNOWN;
+  const info = { ...base, assetsDir: joinAppPath(appDir, base.assetsDir) };
+  cache.set(cacheKey, { stamp: `${rootStamp}|${appDir}|${manifestStamp(appPath)}`, info });
   return info;
 }

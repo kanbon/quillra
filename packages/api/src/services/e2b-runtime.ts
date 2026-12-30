@@ -75,6 +75,12 @@ export type E2BRuntimeConfig = {
   apiKey: string;
   templateId: string;
   sandboxTimeoutMs: number;
+  /**
+   * Memory in MiB to request for a new sandbox. Undefined uses the
+   * template's own size. Only a template built with a maximum memory accepts
+   * another value; E2B rejects the request otherwise.
+   */
+  sandboxMemoryMb?: number;
   requestTimeoutMs: number;
 };
 
@@ -125,6 +131,30 @@ export class E2BActivePreviewError extends Error {
   }
 }
 
+const MIN_SANDBOX_MEMORY_MB = 512;
+const MAX_SANDBOX_MEMORY_MB = 65_536;
+
+/**
+ * E2B sizes memory in steps of 128 MiB. A value outside that grid is ignored
+ * with a warning, so one mistyped setting cannot stop every preview.
+ */
+export function parseSandboxMemory(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const value = Number(raw);
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_SANDBOX_MEMORY_MB ||
+    value > MAX_SANDBOX_MEMORY_MB ||
+    value % 128 !== 0
+  ) {
+    console.warn(
+      `[e2b] ignoring SANDBOX_MEMORY_MB=${raw}: it must be a multiple of 128 between ${MIN_SANDBOX_MEMORY_MB} and ${MAX_SANDBOX_MEMORY_MB}.`,
+    );
+    return undefined;
+  }
+  return value;
+}
+
 async function readRuntimeConfig(): Promise<E2BRuntimeConfig> {
   if ((await getInstanceSetting("E2B_ENABLED")) !== "true") {
     throw new E2BRuntimeConfigurationError(
@@ -150,9 +180,13 @@ async function readRuntimeConfig(): Promise<E2BRuntimeConfig> {
   ) {
     throw new E2BRuntimeConfigurationError("E2B_TEMPLATE_ID has an invalid format.");
   }
+  const sandboxMemoryMb = parseSandboxMemory(
+    (await getInstanceSetting("SANDBOX_MEMORY_MB"))?.trim(),
+  );
   return {
     apiKey,
     templateId,
+    ...(sandboxMemoryMb === undefined ? {} : { sandboxMemoryMb }),
     sandboxTimeoutMs: SANDBOX_TIMEOUT_MS,
     requestTimeoutMs: REQUEST_TIMEOUT_MS,
   };
@@ -1615,6 +1649,7 @@ export class E2BRuntime {
       sandbox = await this.adapter.create({
         apiKey: config.apiKey,
         templateId: config.templateId,
+        memoryMb: config.sandboxMemoryMb,
         projectId: fence.projectId,
         timeoutMs: config.sandboxTimeoutMs,
         requestTimeoutMs: config.requestTimeoutMs,

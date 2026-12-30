@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type {
   FieldErrors,
@@ -20,7 +20,8 @@ import {
   selectLikeInputClassName,
 } from "@/lib/github";
 import { SectionCard } from "./SectionCard";
-import type { DetectStatus, ProjectForm } from "./types";
+import { SiteFolderField } from "./SiteFolderField";
+import type { DetectStatus, PreviewSetup, ProjectForm } from "./types";
 
 type Props = {
   projectId: string;
@@ -37,6 +38,10 @@ type Props = {
   initialGithubInstallationId: string | null;
   initialRepoFull: string;
   initialBranch: string;
+  /** Folder pinned on the project, null when Quillra detects it. */
+  pinnedAppDir: string | null;
+  /** "agent" when the automatic setup wrote the command or the folder. */
+  previewConfigSource: "agent" | null;
   repoFull: string;
   branch: string;
   nameVal: string;
@@ -57,6 +62,8 @@ export function GeneralSection({
   initialGithubInstallationId,
   initialRepoFull,
   initialBranch,
+  pinnedAppDir,
+  previewConfigSource,
   repoFull,
   branch,
   nameVal,
@@ -64,6 +71,20 @@ export function GeneralSection({
   const { t } = useT();
   const qc = useQueryClient();
   const [detectStatus, setDetectStatus] = useState<DetectStatus>("idle");
+  // undefined means the admin has not touched the select since the last save.
+  const [appDirDraft, setAppDirDraft] = useState<string | null | undefined>(undefined);
+  const appDir = appDirDraft === undefined ? pinnedAppDir : appDirDraft;
+
+  // Inspecting the repository can take a few seconds (it may have to be
+  // cloned first), so it runs beside the form and never blocks it.
+  const setupQ = useQuery({
+    queryKey: ["project-preview-setup", projectId],
+    enabled: !!projectId,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: () => apiJson<PreviewSetup>(`/api/projects/${projectId}/preview/setup`),
+  });
+  const autoConfigured = (setupQ.data?.configSource ?? previewConfigSource) === "agent";
 
   const saveProject = useMutation({
     mutationFn: async (body: {
@@ -73,6 +94,7 @@ export function GeneralSection({
       githubRepoFullName: string;
       defaultBranch: string;
       previewDevCommand: string | null;
+      appDir: string | null;
     }) => {
       const githubBindingChanged =
         body.githubRepositoryId !== initialGithubRepositoryId ||
@@ -99,6 +121,8 @@ export function GeneralSection({
         body: JSON.stringify({
           name: body.name,
           previewDevCommand: body.previewDevCommand,
+          // Sent only when changed, so an untouched select never rewrites the pin.
+          ...(body.appDir !== pinnedAppDir ? { appDir: body.appDir } : {}),
         }),
       });
     },
@@ -106,7 +130,9 @@ export function GeneralSection({
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["project", projectId] }),
         qc.invalidateQueries({ queryKey: ["projects"] }),
+        qc.invalidateQueries({ queryKey: ["project-preview-setup", projectId] }),
       ]);
+      setAppDirDraft(undefined);
     },
   });
 
@@ -129,6 +155,7 @@ export function GeneralSection({
             githubRepoFullName: value.githubRepoFullName.trim(),
             defaultBranch: value.defaultBranch.trim(),
             previewDevCommand: value.previewDevCommand?.trim() || null,
+            appDir,
           });
         })}
       >
@@ -198,6 +225,16 @@ export function GeneralSection({
           )}
         </div>
 
+        <SiteFolderField
+          setup={setupQ.data}
+          loading={setupQ.isFetching}
+          failed={setupQ.isError}
+          onRetry={() => void setupQ.refetch()}
+          value={appDir}
+          onChange={setAppDirDraft}
+          disabled={busy}
+        />
+
         <div className="rounded-xl border border-neutral-200 bg-neutral-50/50 p-4">
           <div className="mb-2 flex items-center justify-between">
             <label
@@ -249,6 +286,11 @@ export function GeneralSection({
             placeholder={t("projectSettings.devCommandPlaceholder")}
             {...registerProject("previewDevCommand")}
           />
+          {autoConfigured && (
+            <p className="mt-2 text-xs text-neutral-500">
+              {t("projectSettings.devPreviewAutoConfigured")}
+            </p>
+          )}
           {detectStatus !== "idle" && detectStatus !== "loading" && (
             <p
               className={cn(

@@ -178,6 +178,8 @@ export interface E2BSandboxHandle {
 export type E2BCreateOptions = {
   apiKey: string;
   templateId: string;
+  /** Memory in MiB to start with; undefined uses the template's own size. */
+  memoryMb?: number;
   projectId: string;
   timeoutMs: number;
   requestTimeoutMs: number;
@@ -2024,6 +2026,7 @@ export class E2BSdkAdapter implements E2BAdapter {
       requestTimeoutMs: options.requestTimeoutMs,
       signal: options.signal,
       secure: true,
+      ...(options.memoryMb === undefined ? {} : { memoryMB: options.memoryMb }),
       allowInternetAccess: options.allowInternetAccess,
       lifecycle:
         options.lifecycle ??

@@ -217,7 +217,7 @@ describe("project upload limits", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(frameworkMocks.detectFramework).toHaveBeenCalledWith(repoPath);
+    expect(frameworkMocks.detectFramework).toHaveBeenCalledWith(repoPath, null);
     expect(workspaceMocks.runInProjectLock).toHaveBeenCalledTimes(2);
   });
 

@@ -950,7 +950,10 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
                 githubBindingGeneration: p.githubBindingGeneration,
                 userId: wsUser.id,
                 authorizationEpoch,
-                previewDevCommandOverride: p.previewDevCommand ?? null,
+                previewDevCommandOverride: {
+                  devCommand: p.previewDevCommand,
+                  appDir: p.appDir,
+                },
                 language: userLanguage,
                 agentSessionId,
                 migrationMode,

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildCanUseTool,
   buildConflictResolverCanUseTool,
+  buildReadOnlyCanUseTool,
   buildToolGateHooks,
   fixedSetupArea,
   isClientUploadDestination,
@@ -470,5 +471,45 @@ describe("buildToolGateHooks", () => {
         signal: new AbortController().signal,
       }),
     ).resolves.toEqual({});
+  });
+});
+
+describe("buildReadOnlyCanUseTool", () => {
+  const call = (root: string, toolName: string, input: Record<string, unknown>) =>
+    buildReadOnlyCanUseTool(root)(toolName, input, {
+      toolUseID: "tool-1",
+      signal: new AbortController().signal,
+    });
+
+  it("allows reading project files and nothing else", async () => {
+    const root = makeWorkspace();
+    fs.writeFileSync(path.join(root, ".env"), "SECRET=1");
+
+    for (const [toolName, input] of [
+      ["Read", { file_path: "package.json" }],
+      ["Read", { file_path: "src/index.ts" }],
+      ["Glob", { pattern: "**/*.json" }],
+      ["Grep", { pattern: "vite" }],
+    ] as const) {
+      await expect(call(root, toolName, input), toolName).resolves.toMatchObject({
+        behavior: "allow",
+      });
+    }
+    for (const [toolName, input] of [
+      ["Write", { file_path: "content/page.md" }],
+      ["Edit", { file_path: "package.json" }],
+      ["Read", { file_path: ".env" }],
+      ["Read", { file_path: ".git/config" }],
+      ["Read", { file_path: "../../etc/passwd" }],
+      ["Read", { file_path: "/proc/self/environ" }],
+      ["Glob", { pattern: "../**/*" }],
+      ["Bash", { command: "ls" }],
+      ["mcp__quillra-execution__bash", { command: "ls" }],
+    ] as const) {
+      await expect(
+        call(root, toolName, input),
+        `${toolName} ${JSON.stringify(input)}`,
+      ).resolves.toMatchObject({ behavior: "deny" });
+    }
   });
 });

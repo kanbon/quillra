@@ -88,7 +88,10 @@ function projectFileErrorResponse(
   return c.json({ error: "Invalid path" }, 400);
 }
 
-function detectProjectFramework(repoPath: string): ReturnType<typeof detectFramework> {
+function detectProjectFramework(
+  repoPath: string,
+  appDir: string | null,
+): ReturnType<typeof detectFramework> {
   try {
     // detectFramework reads package.json internally. Verify the same target
     // through the confined descriptor path first so a committed symlink
@@ -97,7 +100,7 @@ function detectProjectFramework(repoPath: string): ReturnType<typeof detectFrame
   } catch (error) {
     if (!(error instanceof ProjectFilePathError) || error.code !== "NOT_FOUND") throw error;
   }
-  return detectFramework(repoPath);
+  return detectFramework(repoPath, appDir);
 }
 
 export const filesRouter = new Hono<{ Variables: Variables }>()
@@ -164,7 +167,7 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     try {
       const fw = await runInProjectLock(
         workspaceId,
-        async () => detectProjectFramework(repoPath),
+        async () => detectProjectFramework(repoPath, p.appDir),
         p,
       );
       return c.json(fw);
@@ -226,7 +229,11 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     });
     let fw: ReturnType<typeof detectFramework>;
     try {
-      fw = await runInProjectLock(workspaceId, async () => detectProjectFramework(repoPath), p);
+      fw = await runInProjectLock(
+        workspaceId,
+        async () => detectProjectFramework(repoPath, p.appDir),
+        p,
+      );
     } catch (error) {
       const response = projectFileErrorResponse(c, error);
       if (response) return response;
