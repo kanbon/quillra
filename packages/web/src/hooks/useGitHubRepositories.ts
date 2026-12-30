@@ -1,3 +1,4 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { apiJson } from "@/lib/api";
 import {
@@ -6,7 +7,6 @@ import {
   githubConnectUrl,
   isGitHubConnectionRequired,
 } from "@/lib/github";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 export function useGitHubRepositories(enabled = true) {
   const queryClient = useQueryClient();

@@ -9,6 +9,8 @@
  * true, the rest of the app bounces users here (see App.tsx).
  */
 
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { LogoMark } from "@/components/atoms/LogoMark";
 import { AnthropicStep } from "@/components/organisms/setup/AnthropicStep";
 import { EmailStep } from "@/components/organisms/setup/EmailStep";
@@ -19,7 +21,6 @@ import { SetupAccessScreen } from "@/components/organisms/setup/SetupAccessScree
 import { SetupStatusScreen } from "@/components/organisms/setup/SetupStatusScreen";
 import { SigninStep } from "@/components/organisms/setup/SigninStep";
 import { StepIndicator } from "@/components/organisms/setup/StepIndicator";
-import { WelcomeStep } from "@/components/organisms/setup/WelcomeStep";
 import type {
   E2bVerificationFeedback,
   E2bVerificationLog,
@@ -27,11 +28,10 @@ import type {
   E2bVerificationStageStatus,
   Step,
 } from "@/components/organisms/setup/types";
+import { WelcomeStep } from "@/components/organisms/setup/WelcomeStep";
 import { clearSetupGateCache } from "@/components/templates/SetupGate";
 import { useT } from "@/i18n/i18n";
 import { ApiError, apiJson } from "@/lib/api";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
 
 type GrantedStatus = {
   access: "granted";
@@ -197,7 +197,7 @@ export function SetupPage() {
   }, [searchParams]);
 
   useEffect(() => {
-    if (!status || status.access !== "granted" || statusLoading || statusError) return;
+    if (status?.access !== "granted" || statusLoading || statusError) return;
     const frame = window.requestAnimationFrame(() => {
       document.getElementById(`setup-step-heading-${step}`)?.focus({ preventScroll: true });
     });

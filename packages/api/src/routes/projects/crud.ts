@@ -5,8 +5,8 @@ import { z } from "zod";
 import { db } from "../../db/index.js";
 import { projectMembers, projects } from "../../db/schema.js";
 import {
-  BillingSetupRequiredError,
   assertCanCreateBilledProject,
+  BillingSetupRequiredError,
   billingUserForNewProject,
 } from "../../services/billing.js";
 import { getProjectBrandContext } from "../../services/branding.js";
@@ -24,7 +24,7 @@ import {
   destroyProjectExecution,
   scheduleDeletedProjectWorkspaceCleanup,
 } from "../../services/workspace.js";
-import { type Variables, memberForProject, requireUser } from "./shared.js";
+import { memberForProject, requireUser, type Variables } from "./shared.js";
 
 const githubIdSchema = z
   .string()
@@ -213,7 +213,7 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
     if (r.clientSession) return c.json({ error: "Forbidden" }, 403);
     const projectId = c.req.param("id");
     const membership = await memberForProject(r.user.id, projectId);
-    if (!membership || membership.role !== "admin") {
+    if (membership?.role !== "admin") {
       return c.json({ error: "Forbidden" }, 403);
     }
     const [existing] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
@@ -298,7 +298,7 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
     if ("error" in r) return r.error;
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
-    if (!m || m.role !== "admin") return c.json({ error: "Forbidden" }, 403);
+    if (m?.role !== "admin") return c.json({ error: "Forbidden" }, 403);
     const [existing] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!existing) return c.json({ error: "Not found" }, 404);
     const body = await c.req.json().catch(() => null);
@@ -355,7 +355,7 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
     if ("error" in r) return r.error;
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
-    if (!m || m.role !== "admin") return c.json({ error: "Forbidden" }, 403);
+    if (m?.role !== "admin") return c.json({ error: "Forbidden" }, 403);
     const [existing] = await db
       .select({ githubBindingGeneration: projects.githubBindingGeneration })
       .from(projects)

@@ -1,6 +1,6 @@
 FROM node:22-bookworm-slim AS builder
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@10.34.0 --activate
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY packages/api/package.json packages/api/
 COPY packages/web/package.json packages/web/

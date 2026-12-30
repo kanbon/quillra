@@ -1,6 +1,6 @@
+import { useSearchParams } from "react-router-dom";
 import { useT } from "@/i18n/i18n";
 import { cn } from "@/lib/cn";
-import { useSearchParams } from "react-router-dom";
 
 /**
  * GitHub App step: either kicks off the App manifest creation flow

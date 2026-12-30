@@ -8,10 +8,10 @@
  * loading/boot-page + framework badge behaviour works on mobile too.
  */
 
-import { useT } from "@/i18n/i18n";
-import { cn } from "@/lib/cn";
 import { type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useT } from "@/i18n/i18n";
+import { cn } from "@/lib/cn";
 
 type Props = {
   open: boolean;

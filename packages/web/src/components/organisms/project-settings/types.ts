@@ -5,15 +5,11 @@
  * along with it.
  */
 
-import { parseRepoFullName } from "@/lib/github";
 import { z } from "zod";
+import { parseRepoFullName } from "@/lib/github";
 
 export type DetectStatus =
-  | "idle"
-  | "loading"
-  | { kind: "ok"; label: string }
-  | { kind: "none" }
-  | { kind: "error" };
+  "idle" | "loading" | { kind: "ok"; label: string } | { kind: "none" } | { kind: "error" };
 
 export const projectSchema = z.object({
   name: z.string().min(1).max(200),

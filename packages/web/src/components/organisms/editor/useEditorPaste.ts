@@ -8,8 +8,8 @@
  * verbatim, no behaviour change.
  */
 
-import type { ChatComposerHandle } from "@/components/organisms/ChatComposer";
 import { useEffect } from "react";
+import type { ChatComposerHandle } from "@/components/organisms/ChatComposer";
 
 export function useEditorPaste(composerRef: React.RefObject<ChatComposerHandle | null>) {
   useEffect(() => {

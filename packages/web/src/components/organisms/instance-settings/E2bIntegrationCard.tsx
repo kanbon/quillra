@@ -1,10 +1,10 @@
+import { useState } from "react";
 import { Button } from "@/components/atoms/Button";
 import { Input } from "@/components/atoms/Input";
 import { SecretField, type SecretStatus } from "@/components/molecules/SecretField";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
-import { useState } from "react";
-import { type StatusResponse, getStatus } from "./types";
+import { getStatus, type StatusResponse } from "./types";
 
 type Props = {
   status: StatusResponse | null;

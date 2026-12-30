@@ -7,10 +7,10 @@
  * org info via the unauthenticated /api/instance/organization endpoint.
  */
 
-import { LogoMark } from "@/components/atoms/LogoMark";
-import { apiJson } from "@/lib/api";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { LogoMark } from "@/components/atoms/LogoMark";
+import { apiJson } from "@/lib/api";
 
 type Organization = {
   instanceName: string;

@@ -10,13 +10,13 @@
  * diff hunks here, that's the point.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { Modal } from "@/components/atoms/Modal";
 import { Spinner } from "@/components/atoms/Spinner";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
 
 type FileStatus = "modified" | "added" | "deleted" | "untracked" | "renamed";
 

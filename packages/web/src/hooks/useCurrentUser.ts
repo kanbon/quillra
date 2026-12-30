@@ -15,9 +15,9 @@
  * The helper `isTeamSide(me)` bundles github+team for that exact check.
  */
 
+import { useQuery } from "@tanstack/react-query";
 import { apiJson } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
-import { useQuery } from "@tanstack/react-query";
 
 export type CurrentUser =
   | { kind: "loading" }

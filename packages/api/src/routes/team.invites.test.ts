@@ -166,7 +166,6 @@ beforeEach(async () => {
   process.env.QUILLRA_SETUP_TOKEN = "quillra-invite-test-token";
   process.env.EMAIL_PROVIDER = "none";
   process.env.NODE_ENV = "test";
-  // biome-ignore lint/performance/noDelete: tests opt into mail delivery explicitly
   delete process.env.RESEND_API_KEY;
 });
 

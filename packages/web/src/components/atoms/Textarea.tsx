@@ -1,5 +1,5 @@
+import { forwardRef, type TextareaHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
-import { type TextareaHTMLAttributes, forwardRef } from "react";
 
 export const Textarea = forwardRef<
   HTMLTextAreaElement,

@@ -1,5 +1,5 @@
-import { cn } from "@/lib/cn";
 import type { ButtonHTMLAttributes } from "react";
+import { cn } from "@/lib/cn";
 
 type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "brand" | "ghost" | "outline";

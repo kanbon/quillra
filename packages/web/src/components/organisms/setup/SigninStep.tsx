@@ -1,8 +1,8 @@
+import { type FormEvent, useState } from "react";
 import { Button } from "@/components/atoms/Button";
 import { Input } from "@/components/atoms/Input";
 import { useTeamLoginCode } from "@/hooks/useTeamLoginCode";
 import { useT } from "@/i18n/i18n";
-import { type FormEvent, useState } from "react";
 
 /** Terminal setup step: verify the first operator and create the owner session. */
 export function SigninStep({

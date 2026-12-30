@@ -7,13 +7,7 @@
  */
 
 export type Step =
-  | "welcome"
-  | "anthropic"
-  | "secureExecution"
-  | "githubApp"
-  | "email"
-  | "organization"
-  | "signin";
+  "welcome" | "anthropic" | "secureExecution" | "githubApp" | "email" | "organization" | "signin";
 
 export const STEPS: Step[] = [
   "welcome",

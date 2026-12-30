@@ -15,7 +15,7 @@ import {
   runInProjectLock,
   simpleGitForProject,
 } from "../../services/workspace.js";
-import { type Variables, memberForProject, requireUser } from "./shared.js";
+import { memberForProject, requireUser, type Variables } from "./shared.js";
 
 export const publishRouter = new Hono<{ Variables: Variables }>()
   .get("/:id/publish-status", async (c) => {

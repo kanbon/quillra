@@ -35,7 +35,7 @@ You vibe-coded a beautiful site in Astro / Next / Vite / [whatever]. Now a real 
 - 🚫 Become their lifetime "please fix the headline" hotline
 - 🚫 Pay per-seat for a multi-tenant CMS that owns your content
 
-Quillra is the missing layer. Your repo stays the source of truth. Your client opens a chat, says *"change the homepage hero to 'Welcome to spring'"*, watches a live preview, hits **Publish**, and your existing CI deploys it. That's it.
+Quillra is the missing layer. Your repo stays the source of truth. Your client opens a chat, says _"change the homepage hero to 'Welcome to spring'"_, watches a live preview, hits **Publish**, and your existing CI deploys it. That's it.
 
 > **Modern CMS for the post-WordPress generation.** Git is the database. Chat is the editor. Your hosting is unchanged.
 
@@ -118,19 +118,19 @@ internal server, or another container host. There are no org tiers, only
 **projects** (one repo each) and **per-project** members. You do not need a root
 server: E2B supplies one isolated execution sandbox per member draft of a project.
 
-| Variable | Purpose |
-|----------|---------|
-| `BETTER_AUTH_URL` | Public URL of the app (redirects and cookies) |
-| `BETTER_AUTH_SECRET` | Session signing secret (`openssl rand -base64 32`) |
-| `DATABASE_URL` | Postgres connection string; Docker Compose provides one for its bundled database |
-| `QUILLRA_ENCRYPTION_KEY` | Encrypts credentials stored in the database (`openssl rand -hex 32`) |
-| `QUILLRA_SETUP_TOKEN` | Optional operator-chosen token that protects first-run setup and no-email recovery |
-| `TRUSTED_ORIGINS` | Browser origins allowed to call the API with cookies |
-| `PREVIEW_DOMAIN` | Dedicated wildcard parent domain for router-correct live previews |
-| `E2B_API_KEY` | A standard E2B API key for isolated project execution; normally entered in first-run setup |
-| `E2B_TEMPLATE_ID` | Optional custom E2B base template for extra system tools |
-| `ANTHROPIC_API_KEY` | Powers the Claude Agent SDK in the control plane; normally entered in first-run setup |
-| `EMAIL_PROVIDER` | `none` (default), `resend`, or `smtp`; configured in first-run setup |
+| Variable                 | Purpose                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| `BETTER_AUTH_URL`        | Public URL of the app (redirects and cookies)                                              |
+| `BETTER_AUTH_SECRET`     | Session signing secret (`openssl rand -base64 32`)                                         |
+| `DATABASE_URL`           | Postgres connection string; Docker Compose provides one for its bundled database           |
+| `QUILLRA_ENCRYPTION_KEY` | Encrypts credentials stored in the database (`openssl rand -hex 32`)                       |
+| `QUILLRA_SETUP_TOKEN`    | Optional operator-chosen token that protects first-run setup and no-email recovery         |
+| `TRUSTED_ORIGINS`        | Browser origins allowed to call the API with cookies                                       |
+| `PREVIEW_DOMAIN`         | Dedicated wildcard parent domain for router-correct live previews                          |
+| `E2B_API_KEY`            | A standard E2B API key for isolated project execution; normally entered in first-run setup |
+| `E2B_TEMPLATE_ID`        | Optional custom E2B base template for extra system tools                                   |
+| `ANTHROPIC_API_KEY`      | Powers the Claude Agent SDK in the control plane; normally entered in first-run setup      |
+| `EMAIL_PROVIDER`         | `none` (default), `resend`, or `smtp`; configured in first-run setup                       |
 
 On Railway, only the public domain, one persistent volume, and three generated
 control-plane secrets are needed before boot. The first browser visit collects
@@ -422,7 +422,7 @@ How commits land in the repo and how downstream pipelines react.
 
 Make every Quillra instance feel like the operator's product, not Quillra's.
 
-- ✅ **Per-project white-label** *(shipped).* Each project carries its own display name, accent color, and logo, layered over an optional **project group** (one Quillra instance, many agencies, each with their own brand) and the instance defaults. Client login + editor chrome render the effective brand; nothing on those surfaces says "Quillra" to the client. Set up under Project Settings → Branding and Organization Settings → Groups.
+- ✅ **Per-project white-label** _(shipped)._ Each project carries its own display name, accent color, and logo, layered over an optional **project group** (one Quillra instance, many agencies, each with their own brand) and the instance defaults. Client login + editor chrome render the effective brand; nothing on those surfaces says "Quillra" to the client. Set up under Project Settings → Branding and Organization Settings → Groups.
 
 - **Cross-project customer portal.** A `/portal/:groupSlug` landing page where a client logs in once and lands on a branded overview of every project they're a member of inside that group. Today they sign in per-project; this stitches them together.
 
@@ -442,7 +442,7 @@ The chat-and-preview surface itself.
 
 - **Side-by-side diff viewer.** The hand-rolled unified-diff colorizer in the changes modal is fine for code, less great for prose. Word-level diffs help translators and clients spot subtle copy edits.
 
-- **Content-collection awareness.** Surface Astro and Next.js content collections as structured cards in the chat ("Edit the *Spring 2026* blog post" rather than "Edit `src/content/blog/spring-2026.md`").
+- **Content-collection awareness.** Surface Astro and Next.js content collections as structured cards in the chat ("Edit the _Spring 2026_ blog post" rather than "Edit `src/content/blog/spring-2026.md`").
 
 - **Image library per project.** Browseable view of every asset Quillra has uploaded to the repo, with rename, delete, and reuse-this-image-elsewhere.
 

@@ -64,8 +64,8 @@ import {
   unregisterPreviewUpstream,
 } from "./preview-upstream.js";
 import {
-  type ProjectGithubBindingSnapshot,
   assertProjectGithubBinding,
+  type ProjectGithubBindingSnapshot,
   resolveProjectGitToken,
 } from "./project-github-token.js";
 import { type ProjectPackageJson, readProjectPackageJson } from "./project-manifest.js";
@@ -777,7 +777,7 @@ export function resolveDevCommand(
 }
 
 function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\"'\"'`)}'`;
+  return `'${value.replace(/'/g, `'"'"'`)}'`;
 }
 
 function shellCommand(command: string, args: string[]): string {

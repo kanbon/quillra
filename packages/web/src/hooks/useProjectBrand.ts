@@ -13,8 +13,8 @@
  * consumers never have to render a blank brand.
  */
 
-import { apiJson } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
+import { apiJson } from "@/lib/api";
 
 export type ProjectBrand = {
   id: string;

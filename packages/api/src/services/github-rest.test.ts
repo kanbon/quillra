@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { GithubRepositoryInspectionError, fetchRepoManifest, listBranches } from "./github-rest.js";
+import { fetchRepoManifest, GithubRepositoryInspectionError, listBranches } from "./github-rest.js";
 import {
   githubJsonForUserRepository,
   githubTextForUserRepository,

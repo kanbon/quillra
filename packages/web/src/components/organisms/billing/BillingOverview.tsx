@@ -4,6 +4,9 @@
  * managing invoices happen on Stripe's hosted pages; this component only
  * redirects there and reads the result back from the API.
  */
+
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/atoms/Button";
 import { Spinner } from "@/components/atoms/Spinner";
 import { BillingEstimateTable } from "@/components/organisms/billing/BillingEstimateTable";
@@ -13,8 +16,6 @@ import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { formatEurCents, formatPercent } from "@/lib/billing";
 import { cn } from "@/lib/cn";
-import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
 
 type ReturnNotice = "saved" | "cancelled";
 

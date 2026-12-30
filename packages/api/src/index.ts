@@ -25,6 +25,7 @@ process.on("unhandledRejection", (reason) => {
 process.on("uncaughtException", (err) => {
   console.error("[uncaughtException]", err.stack ?? err.message);
 });
+
 import { serve, upgradeWebSocket } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { eq } from "drizzle-orm";
@@ -36,7 +37,7 @@ import { WebSocketServer } from "ws";
 import { user } from "./db/auth-schema.js";
 import { db } from "./db/index.js";
 import { projects } from "./db/schema.js";
-import { type Session, type SessionUser, auth } from "./lib/auth.js";
+import { auth, type Session, type SessionUser } from "./lib/auth.js";
 import { API_BODY_MAX_BYTES } from "./lib/request-limits.js";
 import { CLIENT_SESSION_COOKIE, TEAM_SESSION_COOKIE } from "./lib/session-cookies.js";
 import { adminRouter } from "./routes/admin.js";
@@ -46,8 +47,8 @@ import { githubRouter } from "./routes/github.js";
 import { instanceRouter } from "./routes/instance.js";
 import { projectsRouter } from "./routes/projects/index.js";
 import { setupRouter } from "./routes/setup.js";
-import { getTeamSessionFromCookie, teamLoginRouter } from "./routes/team-login.js";
 import { teamRouter } from "./routes/team.js";
+import { getTeamSessionFromCookie, teamLoginRouter } from "./routes/team-login.js";
 import { startBillingScheduler } from "./services/billing.js";
 import { resolveListenHost } from "./services/listen-host.js";
 import { workspaceProjectId } from "./services/member-workspace.js";
@@ -58,13 +59,13 @@ import {
   resolveReservedPreviewCapability,
 } from "./services/preview-capability.js";
 import {
+  createPreviewGateway,
   PREVIEW_WEBSOCKET_MAX_PAYLOAD_BYTES,
   type PreviewGatewayAccess,
-  createPreviewGateway,
 } from "./services/preview-gateway.js";
 import {
-  PREVIEW_UPSTREAM_TIMEOUT_MS,
   injectPreviewToolbarCss,
+  PREVIEW_UPSTREAM_TIMEOUT_MS,
   rewritePreviewResourcePaths,
   sanitizePreviewRequestHeaders,
   securePreviewResponse,

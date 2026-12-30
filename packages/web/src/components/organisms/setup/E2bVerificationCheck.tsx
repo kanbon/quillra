@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Spinner } from "@/components/atoms/Spinner";
 import type {
   E2bVerificationFeedback,
@@ -5,7 +6,6 @@ import type {
 } from "@/components/organisms/setup/types";
 import { useT } from "@/i18n/i18n";
 import { cn } from "@/lib/cn";
-import { useEffect, useMemo, useRef, useState } from "react";
 
 const CHECKS = [
   {

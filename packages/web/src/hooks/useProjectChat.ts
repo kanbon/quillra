@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import {
   type Attachment,
   type ChatLine,
@@ -7,9 +8,8 @@ import {
   sendMessage,
   subscribe,
 } from "@/lib/chat-store";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
 
-export type { ChatLine, Attachment };
+export type { Attachment, ChatLine };
 
 const EMPTY: ChatSnapshot = {
   lines: [],

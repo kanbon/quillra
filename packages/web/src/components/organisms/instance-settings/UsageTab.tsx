@@ -9,13 +9,13 @@
  * in the way of scanning the table". Finance-style.
  */
 
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Spinner } from "@/components/atoms/Spinner";
 import { UsageLimitsPanel } from "@/components/organisms/instance-settings/UsageLimitsPanel";
 import { UserUsageDetail } from "@/components/organisms/instance-settings/UserUsageDetail";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Totals = {
   runs: number;

@@ -8,12 +8,12 @@
  * markup were moved verbatim, no behaviour change.
  */
 
+import type { UseMutationResult } from "@tanstack/react-query";
+import ReactMarkdown from "react-markdown";
 import { Button } from "@/components/atoms/Button";
 import { Modal } from "@/components/atoms/Modal";
 import { Spinner } from "@/components/atoms/Spinner";
 import { useT } from "@/i18n/i18n";
-import type { UseMutationResult } from "@tanstack/react-query";
-import ReactMarkdown from "react-markdown";
 
 export type PublishStatus = {
   dirty: string[];

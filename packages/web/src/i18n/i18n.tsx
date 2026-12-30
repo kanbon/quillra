@@ -14,15 +14,15 @@
  * updates the in-memory language so all subscribed components re-render.
  */
 import {
-  type ReactNode,
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useState,
 } from "react";
-import { type Language, dictionaries, en } from "./dictionaries";
+import { dictionaries, en, type Language } from "./dictionaries";
 
 const LS_KEY = "quillra:language";
 

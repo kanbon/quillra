@@ -44,7 +44,6 @@ state to an ephemeral filesystem.
    for services with a Volume.
 6. Deploy and open the generated domain. Enter `QUILLRA_SETUP_TOKEN`, then let
    the browser wizard configure:
-
    - a normal E2B API key and optional custom template id;
    - the Anthropic API key;
    - creation and installation of the Quillra GitHub App;

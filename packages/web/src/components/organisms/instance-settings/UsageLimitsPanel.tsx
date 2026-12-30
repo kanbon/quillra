@@ -5,11 +5,11 @@
  * a simple form, no per-row save buttons, no optimistic merges.
  */
 
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/atoms/Button";
 import { Input } from "@/components/atoms/Input";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
-import { useCallback, useEffect, useMemo, useState } from "react";
 
 type LimitRow = {
   scope: "global" | "role" | "user";

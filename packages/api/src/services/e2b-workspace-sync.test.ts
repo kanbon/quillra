@@ -10,8 +10,8 @@ import type {
   E2BSandboxHandle,
 } from "./e2b-adapter.js";
 import {
-  E2BWorkspaceSyncError,
   E2B_WORKSPACE_ROOT,
+  E2BWorkspaceSyncError,
   syncE2BWorkspaceToLocal,
   syncLocalWorkspaceToE2B,
 } from "./e2b-workspace-sync.js";

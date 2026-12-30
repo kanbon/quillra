@@ -31,12 +31,11 @@ import {
   BOUNDED_TREE_SCANNER,
   type E2BProcessMonitorError,
   E2BSdkAdapter,
-  SEALED_RELAY_RUNTIME_VALIDATION_SCRIPT,
   SEAL_RELAY_NODE_SCRIPT,
+  SEALED_RELAY_RUNTIME_VALIDATION_SCRIPT,
   SECURE_DIRECTORY_SETUP_SCRIPT,
 } from "./e2b-adapter.js";
 import {
-  type E2BTrustedEnvironmentError,
   E2B_PROJECT_HOME,
   E2B_PROJECT_USER,
   E2B_RELAY_INSTALL_PATH,
@@ -44,6 +43,7 @@ import {
   E2B_RELAY_RUNTIME_ROOT,
   E2B_RELAY_STAGING_ROOT,
   E2B_RELAY_USER,
+  type E2BTrustedEnvironmentError,
 } from "./e2b-preview-relay.js";
 
 const execFileAsync = promisify(execFile);

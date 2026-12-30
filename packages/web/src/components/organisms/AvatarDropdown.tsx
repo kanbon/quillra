@@ -10,14 +10,14 @@
  * where the user is.
  */
 
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useBilling } from "@/hooks/useBilling";
 import { isTeamSide, signOutUnified, useCurrentUser } from "@/hooks/useCurrentUser";
 import type { Language } from "@/i18n/dictionaries";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 
 const LANGUAGE_OPTIONS: { code: Language; flag: string; nativeName: string }[] = [
   { code: "en", flag: "🇬🇧", nativeName: "English" },

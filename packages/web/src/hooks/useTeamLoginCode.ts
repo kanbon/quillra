@@ -1,7 +1,7 @@
+import { useEffect, useState } from "react";
 import { clearSetupGateCache } from "@/components/templates/SetupGate";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
-import { useEffect, useState } from "react";
 
 const RESEND_COOLDOWN_SECONDS = 30;
 

@@ -12,13 +12,13 @@
  * markup were moved verbatim, no behaviour change.
  */
 
+import { useEffect, useState } from "react";
 import { MigrationBanner } from "@/components/organisms/MigrationBanner";
 import { PreviewPane } from "@/components/organisms/PreviewPane";
 import { useT } from "@/i18n/i18n";
 import { cn } from "@/lib/cn";
 import { buildPreviewDebugPrompt } from "@/lib/preview-debug-prompt";
 import type { PreviewStatus } from "@/lib/use-preview-status";
-import { useEffect, useState } from "react";
 
 type Props = {
   projectId: string;

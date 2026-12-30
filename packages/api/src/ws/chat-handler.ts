@@ -45,7 +45,7 @@ import {
   projectMembers,
   projects,
 } from "../db/schema.js";
-import { type Session, type SessionUser, auth } from "../lib/auth.js";
+import { auth, type Session, type SessionUser } from "../lib/auth.js";
 import { CLIENT_SESSION_COOKIE, TEAM_SESSION_COOKIE } from "../lib/session-cookies.js";
 import { getClientSessionFromCookie } from "../routes/clients.js";
 import { clientSessionCanAccessProject } from "../routes/projects/shared.js";
@@ -799,8 +799,7 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
         const ASK_BLOCK_RE = /<ask>([\s\S]*?)<\/ask>/;
         let askPending = "";
         type AskFilterEvent =
-          | { kind: "text"; text: string }
-          | { kind: "ask"; question: string; options: string[] };
+          { kind: "text"; text: string } | { kind: "ask"; question: string; options: string[] };
         const askFilter = (chunk: string): AskFilterEvent[] => {
           askPending += chunk;
           const out: AskFilterEvent[] = [];

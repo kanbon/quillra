@@ -1,13 +1,13 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
-  type ProjectRole,
   instanceInvites,
+  type ProjectRole,
   projectInvites,
   projectMembers,
 } from "../db/app-schema.js";
 import { user } from "../db/auth-schema.js";
-import { type DatabaseExecutor, type Transaction, db } from "../db/index.js";
+import { type DatabaseExecutor, db, type Transaction } from "../db/index.js";
 import { lockForTransaction } from "../db/locks.js";
 import { emailEquals, normalizeEmail } from "./email.js";
 

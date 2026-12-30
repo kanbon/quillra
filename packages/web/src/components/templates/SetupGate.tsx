@@ -8,10 +8,10 @@
  * wizard handles that via its own navigate().
  */
 
-import { SetupStatusScreen } from "@/components/organisms/setup/SetupStatusScreen";
-import { apiJson } from "@/lib/api";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { SetupStatusScreen } from "@/components/organisms/setup/SetupStatusScreen";
+import { apiJson } from "@/lib/api";
 
 type Status = {
   needsSetup: boolean;

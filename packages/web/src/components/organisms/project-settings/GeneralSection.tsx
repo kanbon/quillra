@@ -1,3 +1,11 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import type {
+  FieldErrors,
+  UseFormHandleSubmit,
+  UseFormRegister,
+  UseFormSetValue,
+} from "react-hook-form";
 import { Button } from "@/components/atoms/Button";
 import { Input } from "@/components/atoms/Input";
 import { Textarea } from "@/components/atoms/Textarea";
@@ -11,14 +19,6 @@ import {
   repoSlugDisplay,
   selectLikeInputClassName,
 } from "@/lib/github";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import type {
-  FieldErrors,
-  UseFormHandleSubmit,
-  UseFormRegister,
-  UseFormSetValue,
-} from "react-hook-form";
 import { SectionCard } from "./SectionCard";
 import type { DetectStatus, ProjectForm } from "./types";
 

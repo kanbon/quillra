@@ -164,10 +164,12 @@ as `*.test.ts`.
 2. Make your change. Keep it focused, if you find unrelated cleanup that's tempting, do it in a separate PR.
 3. Run `pnpm check` (typecheck + lint + em-dash guard + tests). Everything must pass.
 4. **If you touched anything that reads secrets or env files**, scan your diff:
+
    ```bash
    secret_pattern='(sk''-[A-Za-z0-9_-]{20,}|ghp_''[A-Za-z0-9]{20,}|github_pat_''[A-Za-z0-9_]{20,}|re_''[A-Za-z0-9]{20,}|(API_''KEY|TOKEN|PASSWORD)=[^[:space:]$<])'
    git diff --staged --no-ext-diff -U0 | grep -E '^\+[^+]' | grep -E "$secret_pattern" | grep -Eiv '(example|placeholder|x{6,}|your[_-])'
    ```
+
    No output after placeholder filtering is expected. If anything remains,
    inspect it and rotate any exposed credential before pushing. This heuristic
    complements review; it does not replace a dedicated secret scanner.

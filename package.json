@@ -5,7 +5,9 @@
   "engines": {
     "node": ">=22.13.0"
   },
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev": "turbo run dev --parallel",
     "build": "turbo run build",
@@ -20,12 +22,12 @@
     "check": "turbo run typecheck && biome check . && node scripts/check-em-dashes.mjs && node scripts/check-railway-config.mjs && node scripts/check-migrations.mjs && turbo run test"
   },
   "devDependencies": {
-    "@biomejs/biome": "^1.9.4",
+    "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
     "@vitest/ui": "^5.1.2",
     "turbo": "^2.11.18",
     "typescript": "~7.1.2",
     "vitest": "^5.1.2"
   },
-  "packageManager": "pnpm@10.34.0"
+  "packageManager": "pnpm@10.34.10"
 }

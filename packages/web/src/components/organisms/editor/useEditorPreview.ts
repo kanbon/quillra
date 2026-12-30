@@ -16,10 +16,10 @@
  * verbatim, no behaviour change.
  */
 
-import { useT } from "@/i18n/i18n";
-import { apiJson } from "@/lib/api";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "@/i18n/i18n";
+import { apiJson } from "@/lib/api";
 
 type PreviewMeta = {
   url: string;

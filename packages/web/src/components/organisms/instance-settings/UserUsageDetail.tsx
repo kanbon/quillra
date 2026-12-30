@@ -5,11 +5,6 @@
  * clickable row in the main Usage tab.
  */
 
-import { Modal } from "@/components/atoms/Modal";
-import { Spinner } from "@/components/atoms/Spinner";
-import { useT } from "@/i18n/i18n";
-import { apiJson } from "@/lib/api";
-import { cn } from "@/lib/cn";
 import { useEffect, useMemo, useState } from "react";
 import {
   Bar,
@@ -21,6 +16,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { Modal } from "@/components/atoms/Modal";
+import { Spinner } from "@/components/atoms/Spinner";
+import { useT } from "@/i18n/i18n";
+import { apiJson } from "@/lib/api";
+import { cn } from "@/lib/cn";
 
 type Months = 3 | 6 | 12 | 24;
 

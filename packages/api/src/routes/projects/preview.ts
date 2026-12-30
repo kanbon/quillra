@@ -27,7 +27,7 @@ import {
   simpleGitForProject,
   startDevPreview,
 } from "../../services/workspace.js";
-import { type Variables, memberForProject, requireUser } from "./shared.js";
+import { memberForProject, requireUser, type Variables } from "./shared.js";
 
 type PreviewStartResult = { port: number; label: string };
 const previewStartRequests = new Map<string, Promise<PreviewStartResult>>();

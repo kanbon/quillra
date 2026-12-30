@@ -30,7 +30,7 @@ import {
   getSyncStatus,
   mergeRemote,
 } from "../../services/sync.js";
-import { type Variables, memberForProject, requireUser } from "./shared.js";
+import { memberForProject, requireUser, type Variables } from "./shared.js";
 
 export const syncRouter = new Hono<{ Variables: Variables }>()
   .get("/:id/sync-status", async (c) => {

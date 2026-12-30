@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { beat as presenceBeat, listOthers as presenceListOthers } from "../../services/presence.js";
-import { type Variables, memberForProject, requireUser } from "./shared.js";
+import { memberForProject, requireUser, type Variables } from "./shared.js";
 
 export const presenceRouter = new Hono<{ Variables: Variables }>()
   /**

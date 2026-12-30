@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  FixedWindowRateLimiter,
   consumeSubjectAndIpRateLimit,
+  FixedWindowRateLimiter,
   fixedWindowRateLimiter,
   rateLimitFingerprint,
   resolveRequestIp,

@@ -1,10 +1,10 @@
+import type { ReactNode } from "react";
+import { Navigate, useParams } from "react-router-dom";
 import { Button } from "@/components/atoms/Button";
 import { LogoMark } from "@/components/atoms/LogoMark";
 import { Spinner } from "@/components/atoms/Spinner";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useT } from "@/i18n/i18n";
-import type { ReactNode } from "react";
-import { Navigate, useParams } from "react-router-dom";
 
 /**
  * Gate for every protected route in the app. Three session types are

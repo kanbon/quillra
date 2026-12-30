@@ -8,10 +8,10 @@
  * verbatim, no behaviour change.
  */
 
-import type { PublishStatus } from "@/components/organisms/editor/EditorPublishModal";
-import { apiJson } from "@/lib/api";
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
+import type { PublishStatus } from "@/components/organisms/editor/EditorPublishModal";
+import { apiJson } from "@/lib/api";
 
 export function useEditorPublish(projectId: string) {
   const id = projectId;

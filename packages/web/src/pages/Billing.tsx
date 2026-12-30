@@ -1,9 +1,9 @@
+import { Navigate } from "react-router-dom";
 import { Heading } from "@/components/atoms/Heading";
 import { AppHeader } from "@/components/organisms/AppHeader";
 import { BillingOverview } from "@/components/organisms/billing/BillingOverview";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useT } from "@/i18n/i18n";
-import { Navigate } from "react-router-dom";
 
 export function BillingPage() {
   const { t } = useT();

@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { Navigate } from "react-router-dom";
 import { Heading } from "@/components/atoms/Heading";
 import { AppHeader } from "@/components/organisms/AppHeader";
 import { ConnectProjectModal } from "@/components/organisms/ConnectProjectModal";
@@ -6,9 +9,6 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { Navigate } from "react-router-dom";
 
 type ProjectRow = {
   id: string;

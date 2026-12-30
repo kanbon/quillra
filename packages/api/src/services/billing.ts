@@ -19,8 +19,8 @@ import { and, desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import cron, { type ScheduledTask } from "node-cron";
 import {
-  type BillingInvoiceStatus,
   agentRuns,
+  type BillingInvoiceStatus,
   billingCustomers,
   billingInvoices,
   projects,
@@ -28,9 +28,9 @@ import {
 import { user } from "../db/auth-schema.js";
 import { db } from "../db/index.js";
 import {
+  createStripeBillingGateway,
   type StripeBillingEvent,
   type StripeBillingGateway,
-  createStripeBillingGateway,
 } from "./billing-stripe.js";
 import { getUsdToEurRate } from "./exchange-rate.js";
 import { getInstanceSetting } from "./instance-settings.js";

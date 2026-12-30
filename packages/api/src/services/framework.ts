@@ -8,7 +8,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { type FrameworkDef, detectFromManifest } from "./framework-registry.js";
+import { detectFromManifest, type FrameworkDef } from "./framework-registry.js";
 import { readProjectPackageJson } from "./project-manifest.js";
 
 export type FrameworkInfo = {
