@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../../db/index.js";
@@ -151,10 +152,27 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
     const workspaceId = memberWorkspaceId(projectId, r.user.id);
     const [p] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
     if (!p) return c.json({ error: "Not found" }, 404);
-    try {
-      const repoPath = await ensureRepoCloned(workspaceId, p.githubRepoFullName, p.defaultBranch, {
-        expectedBindingGeneration: p.githubBindingGeneration,
+    const stored = {
+      pinnedAppDir: p.appDir,
+      customCommand: p.previewDevCommand,
+      configSource: p.previewConfigSource,
+    };
+    // Opening the settings must not clone anything. The repository is
+    // inspected only where this member's draft already exists, which it does
+    // as soon as they have opened the project in the editor.
+    const repoPath = projectRepoPath(workspaceId);
+    if (!fs.existsSync(path.join(repoPath, ".git"))) {
+      return c.json({
+        inspected: false,
+        appDir: p.appDir ?? "",
+        appDirSource: p.appDir ? "pinned" : "root",
+        ambiguous: false,
+        candidates: [],
+        commandLabel: null,
+        ...stored,
       });
+    }
+    try {
       const setup = await runInProjectLock(
         workspaceId,
         async () => {
@@ -175,12 +193,7 @@ export const previewRouter = new Hono<{ Variables: Variables }>()
         },
         p,
       );
-      return c.json({
-        ...setup,
-        pinnedAppDir: p.appDir,
-        customCommand: p.previewDevCommand,
-        configSource: p.previewConfigSource,
-      });
+      return c.json({ inspected: true, ...setup, ...stored });
     } catch (error) {
       console.error("[preview-setup] detection failed:", error);
       return c.json({ error: "The repository could not be inspected." }, 500);

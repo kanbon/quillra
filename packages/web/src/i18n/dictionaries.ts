@@ -655,6 +655,8 @@ const enDict = {
       sourceRoot: "No subfolder looks like a website, so the repository root is used.",
       ambiguous: "Several folders look like a website. Pick the right one if the preview shows the wrong site.",
       optionMissing: "{folder} (not found in the repository)",
+      notInspected:
+        "Quillra inspects the repository the first time you open this project in the editor. The detected folder appears here afterwards.",
     },
     saveProject: "Save project",
     saveChanges: "Save changes",
@@ -1658,6 +1660,8 @@ export const de: Mirror<Dictionary> = {
       sourceRoot: "Kein Unterordner sieht nach einer Website aus, daher wird das Stammverzeichnis verwendet.",
       ambiguous: "Mehrere Ordner sehen nach einer Website aus. Wählen Sie den richtigen, falls die Vorschau die falsche Website zeigt.",
       optionMissing: "{folder} (im Repository nicht gefunden)",
+      notInspected:
+        "Quillra untersucht das Repository, sobald Sie dieses Projekt zum ersten Mal im Editor öffnen. Danach erscheint der erkannte Ordner hier.",
     },
     saveProject: "Projekt speichern",
     saveChanges: "Änderungen speichern",

@@ -13,6 +13,8 @@ export type DetectStatus =
 
 /** Shape of GET /api/projects/:id/preview/setup. Folders are repo-relative, "" is the root. */
 export type PreviewSetup = {
+  /** False until this member's working copy exists; nothing was detected yet. */
+  inspected: boolean;
   appDir: string;
   appDirSource: "pinned" | "detected" | "root";
   ambiguous: boolean;
@@ -22,7 +24,7 @@ export type PreviewSetup = {
     framework: string | null;
     hasDevScript: boolean;
   }>;
-  commandLabel: string;
+  commandLabel: string | null;
   pinnedAppDir: string | null;
   customCommand: string | null;
   configSource: "agent" | null;

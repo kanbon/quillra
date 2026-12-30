@@ -105,7 +105,13 @@ export function SiteFolderField({
         </p>
       )}
 
-      {setup && !loading && (
+      {setup && !loading && !setup.inspected && (
+        <p className="mt-2 text-xs text-neutral-500">
+          {t("projectSettings.siteFolder.notInspected")}
+        </p>
+      )}
+
+      {setup && !loading && setup.inspected && (
         <div className="mt-3 rounded-md border border-neutral-200 bg-white px-3 py-2 text-xs text-neutral-700">
           <p>
             {t("projectSettings.siteFolder.current", { folder: folderLabel(setup.appDir) })}{" "}
@@ -115,9 +121,11 @@ export function SiteFolderField({
               {setup.appDirSource === "root" && t("projectSettings.siteFolder.sourceRoot")}
             </span>
           </p>
-          <p className="mt-0.5 text-neutral-500">
-            {t("projectSettings.siteFolder.command", { command: setup.commandLabel })}
-          </p>
+          {setup.commandLabel && (
+            <p className="mt-0.5 text-neutral-500">
+              {t("projectSettings.siteFolder.command", { command: setup.commandLabel })}
+            </p>
+          )}
         </div>
       )}
 
