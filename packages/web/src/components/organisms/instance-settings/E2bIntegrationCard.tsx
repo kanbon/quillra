@@ -6,6 +6,14 @@ import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { getStatus, type StatusResponse } from "./types";
 
+/** Empty, or a multiple of 128 MiB within the range E2B accepts. */
+function isValidSandboxMemory(raw: string): boolean {
+  if (raw === "") return true;
+  if (!/^\d+$/.test(raw)) return false;
+  const value = Number(raw);
+  return value >= 512 && value <= 65536 && value % 128 === 0;
+}
+
 type Props = {
   status: StatusResponse | null;
   onSaved: () => void;
@@ -27,6 +35,15 @@ export function E2bIntegrationCard({ status, onSaved }: Props) {
   const [templateDraft, setTemplateDraft] = useState<string | null>(null);
   const templateId = templateDraft ?? configuredTemplate;
   const [working, setWorking] = useState(false);
+  const configuredMemory = status?.values.SANDBOX_MEMORY_MB?.value ?? "";
+  const [memoryDraft, setMemoryDraft] = useState<string | null>(null);
+  const memory = memoryDraft ?? configuredMemory;
+  const memoryValid = isValidSandboxMemory(memory.trim());
+  const [memorySaving, setMemorySaving] = useState(false);
+  const [memoryFeedback, setMemoryFeedback] = useState<{
+    kind: "success" | "error";
+    message: string;
+  } | null>(null);
   const [feedback, setFeedback] = useState<{
     kind: "success" | "error";
     message: string;
@@ -62,6 +79,38 @@ export function E2bIntegrationCard({ status, onSaved }: Props) {
       });
     } finally {
       setWorking(false);
+    }
+  }
+
+  async function saveMemory() {
+    if (memorySaving) return;
+    const value = memory.trim();
+    if (!isValidSandboxMemory(value)) {
+      setMemoryFeedback({ kind: "error", message: t("instanceSettings.sandboxMemoryInvalid") });
+      return;
+    }
+    setMemorySaving(true);
+    setMemoryFeedback(null);
+    try {
+      // The general settings route stores this key. The dedicated E2B route
+      // only takes the API key and the template.
+      await apiJson("/api/setup/save", {
+        method: "POST",
+        body: JSON.stringify({ values: { SANDBOX_MEMORY_MB: value || null } }),
+      });
+      setMemoryDraft(value);
+      setMemoryFeedback({ kind: "success", message: t("instanceSettings.savedFlash") });
+      onSaved();
+    } catch (error) {
+      setMemoryFeedback({
+        kind: "error",
+        message:
+          error instanceof Error && error.message
+            ? error.message
+            : t("instanceSettings.sandboxMemorySaveFailed"),
+      });
+    } finally {
+      setMemorySaving(false);
     }
   }
 
@@ -163,6 +212,65 @@ export function E2bIntegrationCard({ status, onSaved }: Props) {
           />
           <p className="mt-1 text-[11px] text-neutral-500">
             {t("instanceSettings.e2bTemplateHelp")}
+          </p>
+        </div>
+
+        <div>
+          <label
+            htmlFor="e2b-sandbox-memory"
+            className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wider text-neutral-600"
+          >
+            {t("instanceSettings.sandboxMemory")}
+          </label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="e2b-sandbox-memory"
+              type="number"
+              inputMode="numeric"
+              min={512}
+              max={65536}
+              step={128}
+              value={memory}
+              onChange={(event) => {
+                setMemoryDraft(event.target.value);
+                setMemoryFeedback(null);
+              }}
+              placeholder="4096"
+              autoComplete="off"
+              disabled={memorySaving}
+              aria-invalid={!memoryValid}
+              aria-describedby="e2b-sandbox-memory-help"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              className="shrink-0"
+              onClick={saveMemory}
+              disabled={memorySaving || !memoryValid || memory.trim() === configuredMemory.trim()}
+            >
+              {memorySaving
+                ? t("instanceSettings.saving")
+                : t("instanceSettings.sandboxMemorySave")}
+            </Button>
+          </div>
+          {!memoryValid ? (
+            <p className="mt-1 text-[11px] text-red-600" role="alert">
+              {t("instanceSettings.sandboxMemoryInvalid")}
+            </p>
+          ) : memoryFeedback ? (
+            <p
+              className={
+                memoryFeedback.kind === "error"
+                  ? "mt-1 text-[11px] text-red-600"
+                  : "mt-1 text-[11px] text-emerald-700"
+              }
+              role={memoryFeedback.kind === "error" ? "alert" : "status"}
+            >
+              {memoryFeedback.message}
+            </p>
+          ) : null}
+          <p id="e2b-sandbox-memory-help" className="mt-1 text-[11px] text-neutral-500">
+            {t("instanceSettings.sandboxMemoryHelp")}
           </p>
         </div>
       </div>

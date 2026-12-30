@@ -229,7 +229,11 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     });
     let fw: ReturnType<typeof detectFramework>;
     try {
-      fw = await runInProjectLock(workspaceId, async () => detectProjectFramework(repoPath, p.appDir), p);
+      fw = await runInProjectLock(
+        workspaceId,
+        async () => detectProjectFramework(repoPath, p.appDir),
+        p,
+      );
     } catch (error) {
       const response = projectFileErrorResponse(c, error);
       if (response) return response;

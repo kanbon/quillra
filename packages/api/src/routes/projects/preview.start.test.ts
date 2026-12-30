@@ -147,7 +147,7 @@ describe("preview start", () => {
     expect(workspaceMocks.startDevPreview).toHaveBeenCalledWith(
       WORKSPACE_ID,
       path.join(tempDirectory, "repo"),
-      null,
+      { devCommand: null, appDir: null },
       1,
     );
     expect(workspaceMocks.getPreviewAddress).toHaveBeenCalledWith(WORKSPACE_ID, 4_321);

@@ -34,8 +34,8 @@ import { ASTRO_MIGRATION_SYSTEM_PROMPT } from "./astro-migration-skill.js";
 import { createSafeSdkEnv } from "./child-process-env.js";
 import { getInstanceSetting } from "./instance-settings.js";
 import { registerProjectWriter } from "./project-workspace-lifecycle.js";
-import type { PreviewSettingsInput } from "./workspace.js";
 import { getRolePrompt, type RoleName } from "./role-prompts.js";
+import type { PreviewSettingsInput } from "./workspace.js";
 
 export { mapSdkMessageToClient } from "./agent-stream-mapper.js";
 

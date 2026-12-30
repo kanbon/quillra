@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { assertProjectDirectory, readProjectFile } from "../lib/project-files.js";
-import { type FrameworkDef, detectFromManifest } from "./framework-registry.js";
+import { detectFromManifest, type FrameworkDef } from "./framework-registry.js";
 import { type ProjectPackageJson, readProjectPackageJson } from "./project-manifest.js";
 
 const MAX_WORKSPACE_PACKAGES = 200;

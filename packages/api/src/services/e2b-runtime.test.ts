@@ -1964,3 +1964,20 @@ describe("E2B runtime", () => {
     });
   });
 });
+
+describe("sandbox memory setting", () => {
+  it("accepts sizes on E2B's 128 MiB grid and ignores everything else", async () => {
+    const { parseSandboxMemory } = await import("./e2b-runtime.js");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    expect(parseSandboxMemory(undefined)).toBeUndefined();
+    expect(parseSandboxMemory("")).toBeUndefined();
+    expect(parseSandboxMemory("512")).toBe(512);
+    expect(parseSandboxMemory("4096")).toBe(4096);
+    for (const invalid of ["500", "4000", "256", "70000", "4096.5", "lots"]) {
+      expect(parseSandboxMemory(invalid), invalid).toBeUndefined();
+    }
+    expect(warn).toHaveBeenCalledTimes(6);
+    warn.mockRestore();
+  });
+});

@@ -381,6 +381,23 @@ only to an owner/team session, never to a project-scoped client cookie.
 Crossing a warn or hard
 threshold fires a dedupe-guarded email once per user per month.
 
+### Finding and starting the site
+
+A repository's site is not always at its root. `services/app-detection.ts`
+lists the root and every workspace package (pnpm, npm and yarn workspaces),
+keeps the folders that look like a website, and picks the best one; a project
+can pin the folder (`projects.app_dir`). `resolveDevCommand` builds the start
+command for that folder, and every preview is started inside it with `PORT`,
+`HOST` and `BASE_PATH` set, which generated project templates require.
+Framework info and the upload folder follow the same choice.
+
+If a dev server still exits before its preview ever became ready,
+`services/preview-autoconfig.ts` makes one attempt per repository state: a
+read-only analysis run proposes a folder and command, Quillra restarts the
+preview with them, and keeps them only if the preview becomes ready. The
+result is marked as automatic in the project settings. A command an admin
+wrote is never replaced.
+
 ### Billing
 
 Optional Stripe billing lives in `services/billing.ts` (who pays, the charge

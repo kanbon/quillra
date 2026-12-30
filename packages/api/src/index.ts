@@ -53,6 +53,7 @@ import { startBillingScheduler } from "./services/billing.js";
 import { resolveListenHost } from "./services/listen-host.js";
 import { workspaceProjectId } from "./services/member-workspace.js";
 import { resolvePreviewAccess } from "./services/preview-access.js";
+import { installPreviewAutoconfig } from "./services/preview-autoconfig.js";
 import { previewBootHtml } from "./services/preview-boot.js";
 import {
   resolveActivePreviewCapability,
@@ -534,3 +535,4 @@ serve({ fetch: app.fetch, port, hostname, websocket: { server: wss } }, (_info) 
 // this will need to be gated to a single leader.
 startReportScheduler();
 startBillingScheduler();
+installPreviewAutoconfig();

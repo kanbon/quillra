@@ -354,11 +354,22 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
       }
       patch.appDir = appDir || null;
     }
-    if (parsed.data.previewDevCommand !== undefined || parsed.data.appDir !== undefined) {
-      // An admin's own values are theirs: no longer marked as automatic, and
-      // the automatic setup may run again for values that are cleared.
-      patch.previewConfigSource = null;
-      patch.previewAutoconfigKey = null;
+    if (patch.previewDevCommand !== undefined || patch.appDir !== undefined) {
+      const [current] = await db
+        .select({ previewDevCommand: projects.previewDevCommand, appDir: projects.appDir })
+        .from(projects)
+        .where(eq(projects.id, projectId))
+        .limit(1);
+      const changed =
+        (patch.previewDevCommand !== undefined &&
+          patch.previewDevCommand !== (current?.previewDevCommand ?? null)) ||
+        (patch.appDir !== undefined && patch.appDir !== (current?.appDir ?? null));
+      if (changed) {
+        // Values an admin changed are theirs: no longer marked as automatic,
+        // and the automatic setup may run again for values that are cleared.
+        patch.previewConfigSource = null;
+        patch.previewAutoconfigKey = null;
+      }
     }
     if (parsed.data.logoUrl !== undefined) patch.logoUrl = parsed.data.logoUrl;
     if (parsed.data.brandDisplayName !== undefined)

@@ -94,7 +94,7 @@ Auto-detected from `package.json`. The agent is told which framework it is editi
 
 Astro · Next.js · Nuxt · Gatsby · SvelteKit · Remix · Eleventy · Vite · Create React App · Docusaurus · VitePress · Qwik · SolidStart
 
-Your dev server command is auto-detected, or you can override it per project.
+Your dev server command is auto-detected, or you can override it per project. In a workspace repository (site in a subfolder next to an API server or libraries), Quillra finds the site's folder and starts it there. If a start still fails, it makes one automatic attempt to work out the right command and keeps it only if the preview comes up.
 
 ## How it works (in practice)
 

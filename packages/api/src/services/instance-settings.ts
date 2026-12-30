@@ -28,7 +28,7 @@ export const SETTABLE_KEYS = [
   "E2B_VERIFIED_AT",
   // Memory in MiB to request for each sandbox. Only templates built with a
   // maximum memory accept a value other than their own default.
-  "E2B_SANDBOX_MEMORY_MB",
+  "SANDBOX_MEMORY_MB",
   // GitHub OAuth app, only for owner wizard sign-in, never for git
   // operations. `GITHUB_CLIENT_SECRET` is a secret.
   "GITHUB_CLIENT_ID",

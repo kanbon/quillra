@@ -11,6 +11,23 @@ import { parseRepoFullName } from "@/lib/github";
 export type DetectStatus =
   "idle" | "loading" | { kind: "ok"; label: string } | { kind: "none" } | { kind: "error" };
 
+/** Shape of GET /api/projects/:id/preview/setup. Folders are repo-relative, "" is the root. */
+export type PreviewSetup = {
+  appDir: string;
+  appDirSource: "pinned" | "detected" | "root";
+  ambiguous: boolean;
+  candidates: Array<{
+    dir: string;
+    packageName: string | null;
+    framework: string | null;
+    hasDevScript: boolean;
+  }>;
+  commandLabel: string;
+  pinnedAppDir: string | null;
+  customCommand: string | null;
+  configSource: "agent" | null;
+};
+
 export const projectSchema = z.object({
   name: z.string().min(1).max(200),
   githubRepositoryId: z.string().min(1).nullable(),

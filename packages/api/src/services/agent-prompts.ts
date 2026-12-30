@@ -89,6 +89,8 @@ export const DIAGNOSTICS_TOOL_HINT = `You have three tools for inspecting the li
 
 Call \`get_preview_status\` whenever the user reports the site isn't working, the preview goes blank, you've just finished a migration or dependency install, or you suspect the dev server crashed. Read \`recentErrors\` first, it's usually enough to identify the problem (missing module, port conflict, bad config, OOM exit code).
 
+Quillra finds the site's folder and start command itself and retries with a corrected setup when a start fails. When the preview does not start, fix real errors in the site's code, but do not make it start by restructuring the project: do not add or move config files, do not add packages to another package.json, and do not change scripts. If the way the site is started looks wrong, say that the project's site folder or preview command needs adjusting in the project settings.
+
 Never mention these tool names, the log fields, or "the dev server" in your reply to the user. Describe the outcome in plain language: "your site had a missing piece, I've added it and it's back online" rather than "restart_preview returned stage=ready". The user is non-technical.`;
 
 /**

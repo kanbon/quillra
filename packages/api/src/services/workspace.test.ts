@@ -408,6 +408,7 @@ describe("resolveDevCommand", () => {
         "--strictPort",
       ],
       label: "Vite",
+      appDir: "",
     });
   });
 
@@ -440,6 +441,7 @@ describe("resolveDevCommand", () => {
         "dev",
       ],
       label: "pnpm dev",
+      appDir: "",
     });
   });
 
@@ -451,6 +453,7 @@ describe("resolveDevCommand", () => {
       command: "npx",
       args: ["vite", "--host", "127.0.0.1", "--port", "4321", "--strictPort"],
       label: "Static site",
+      appDir: "",
     });
   });
 
@@ -474,6 +477,7 @@ describe("resolveDevCommand", () => {
         "start",
       ],
       label: "React (CRA)",
+      appDir: "",
     });
   });
 

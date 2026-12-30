@@ -54,6 +54,7 @@ import {
 import {
   deactivatePreviewPort,
   getPortByProject,
+  getPreviewStatus,
   markPreviewPortActive,
   registerPreviewPort,
   setPreviewStatus,
@@ -863,6 +864,26 @@ function previewMonitorError(failure: E2BPreviewMonitorFailure): Error {
   return new Error(failure.message);
 }
 
+export type PreviewStartupFailure = {
+  /** The draft whose preview failed (a workspace id). */
+  workspaceId: string;
+  message: string;
+  /** The last lines the dev server printed before it exited. */
+  logTail: string;
+};
+
+let previewStartupFailureListener: ((failure: PreviewStartupFailure) => void) | null = null;
+
+/**
+ * Called when a dev server exits before its preview ever became ready. The
+ * automatic preview setup registers here; this module does not know about it.
+ */
+export function setPreviewStartupFailureListener(
+  listener: ((failure: PreviewStartupFailure) => void) | null,
+): void {
+  previewStartupFailureListener = listener;
+}
+
 function finalizeUnexpectedPreviewExit(
   projectId: string,
   launchToken: symbol,
@@ -885,7 +906,20 @@ function finalizeUnexpectedPreviewExit(
   // and E2B upstream are already gone, so project HTTP/WebSocket traffic stays
   // fail-closed while the boot document can still display the real error.
   deactivatePreviewPort(projectId, port);
-  setPreviewStatus(projectId, "error", `Dev server exited with code ${result.exitCode}`);
+  const neverBecameReady = getPreviewStatus(projectId).stage !== "ready";
+  const message = `Dev server exited with code ${result.exitCode}`;
+  setPreviewStatus(projectId, "error", message);
+  if (neverBecameReady && previewStartupFailureListener) {
+    const logTail = getPreviewLogs(projectId)
+      .slice(-60)
+      .map((entry) => entry.line)
+      .join("\n");
+    try {
+      previewStartupFailureListener({ workspaceId: projectId, message, logTail });
+    } catch (error) {
+      console.warn("[workspace] preview failure listener threw:", error);
+    }
+  }
   return true;
 }
 
