@@ -20,12 +20,12 @@
     "check": "turbo run typecheck && biome check . && node scripts/check-em-dashes.mjs && node scripts/check-railway-config.mjs && node scripts/check-migrations.mjs && turbo run test"
   },
   "devDependencies": {
-    "@biomejs/biome": "1.9.4",
-    "@playwright/test": "1.61.1",
-    "@vitest/ui": "3.2.7",
-    "turbo": "2.8.20",
+    "@biomejs/biome": "^1.9.4",
+    "@playwright/test": "^1.66.1",
+    "@vitest/ui": "^3.2.7",
+    "turbo": "^2.11.18",
     "typescript": "~5.7.3",
-    "vitest": "3.2.7"
+    "vitest": "^3.2.7"
   },
   "packageManager": "pnpm@10.34.0"
 }
