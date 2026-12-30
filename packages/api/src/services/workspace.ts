@@ -1288,7 +1288,7 @@ function gitEnvironment(token?: string | null): NodeJS.ProcessEnv {
   return createSafeChildEnv(overrides);
 }
 
-// simple-git 3.36 blocks security-sensitive Git config by default. These four
+// simple-git blocks security-sensitive Git config by default. These four
 // exceptions apply only to the fixed environment assembled above: no caller or
 // repository can add config keys through this object. Protocol overrides,
 // custom binaries, pack helpers, templates, and all other unsafe categories
@@ -1300,8 +1300,35 @@ const CONTROLLED_GIT_UNSAFE_OPTIONS = {
   allowUnsafeHooksPath: true,
 } as const;
 
+// simple-git 4 additionally strips or rejects Git-affecting environment
+// variables and config keys unless they are named. These are exactly the ones
+// gitEnvironment() sets: the hardened config entries (at most four) and the
+// switches that turn off global config, system config and prompts.
+const GIT_ENVIRONMENT_CONFIG_SLOTS = 4;
+const CONTROLLED_GIT_ENVIRONMENT = [
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_NOSYSTEM",
+  "GIT_TERMINAL_PROMPT",
+  ...Array.from({ length: GIT_ENVIRONMENT_CONFIG_SLOTS }, (_, index) => [
+    `GIT_CONFIG_KEY_${index}`,
+    `GIT_CONFIG_VALUE_${index}`,
+  ]).flat(),
+] as const;
+const CONTROLLED_GIT_CONFIG_KEYS = [
+  "core.hooksPath",
+  "credential.helper",
+  "credential.interactive",
+  "http.https://github.com/.extraHeader",
+] as const;
+const CONTROLLED_GIT_OPTIONS = {
+  unsafe: CONTROLLED_GIT_UNSAFE_OPTIONS,
+  allowEnvironment: CONTROLLED_GIT_ENVIRONMENT,
+  allowConfig: CONTROLLED_GIT_CONFIG_KEYS,
+} as const;
+
 function simpleGitForClone(token?: string | null) {
-  return simpleGit({ unsafe: CONTROLLED_GIT_UNSAFE_OPTIONS }).env(gitEnvironment(token));
+  return simpleGit(CONTROLLED_GIT_OPTIONS).env(gitEnvironment(token));
 }
 
 function sanitizedProjectGit(
@@ -1313,7 +1340,7 @@ function sanitizedProjectGit(
     baseDir: repoPath,
     config: gitIdentityConfig(identity),
     maxConcurrentProcesses: 1,
-    unsafe: CONTROLLED_GIT_UNSAFE_OPTIONS,
+    ...CONTROLLED_GIT_OPTIONS,
   }).env(gitEnvironment(token));
 
   const guarded = new Proxy(git, {
