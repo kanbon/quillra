@@ -262,7 +262,7 @@ function expectTrustedForwarding(headers: IncomingHttpHeaders): void {
   expect(Object.keys(headers).filter((name) => name.startsWith(RELAY_HEADER_PREFIX))).toEqual([]);
 }
 
-describe.sequential("E2B preview relay", () => {
+describe("E2B preview relay", () => {
   beforeAll(async () => {
     try {
       fixtureDirectory = await mkdtemp(path.join(tmpdir(), "quillra-e2b-relay-"));
