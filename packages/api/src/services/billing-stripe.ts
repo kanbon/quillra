@@ -17,6 +17,8 @@ export type StripeBillingEvent =
   | { type: "invoice_paid"; invoiceId: string }
   | { type: "invoice_payment_failed"; invoiceId: string }
   | { type: "invoice_voided"; invoiceId: string }
+  /** A balance top-up was paid; `amountCents` is the net amount to credit. */
+  | { type: "top_up_paid"; sessionId: string; customerId: string; amountCents: number }
   | { type: "ignored" };
 
 export interface StripeBillingGateway {
@@ -30,6 +32,16 @@ export interface StripeBillingGateway {
   /** Hosted page for invoices, payment methods, address and tax id. */
   createPortalSession(input: { customerId: string; returnUrl: string }): Promise<string>;
   setDefaultPaymentMethod(customerId: string, paymentMethodId: string): Promise<void>;
+  /** Hosted page where the admin pays a one-off amount into their AI balance. */
+  createTopUpSession(input: {
+    customerId: string;
+    userId: string;
+    /** Net amount; Stripe adds tax on top when automatic tax is on. */
+    amountCents: number;
+    automaticTax: boolean;
+    successUrl: string;
+    cancelUrl: string;
+  }): Promise<string>;
   createInvoice(input: {
     customerId: string;
     /** Stable per customer and period, so a retried run cannot bill twice. */
@@ -80,6 +92,34 @@ export function createStripeBillingGateway(options: {
         customer: customerId,
         return_url: returnUrl,
       });
+      return session.url;
+    },
+
+    async createTopUpSession(input) {
+      const session = await stripe.checkout.sessions.create({
+        mode: "payment",
+        customer: input.customerId,
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: "eur",
+              unit_amount: input.amountCents,
+              tax_behavior: "exclusive",
+              product_data: { name: "Quillra AI balance" },
+            },
+          },
+        ],
+        automatic_tax: { enabled: input.automaticTax },
+        // Automatic tax needs the customer's address on the customer object.
+        ...(input.automaticTax ? { customer_update: { address: "auto" as const } } : {}),
+        // A proper invoice for the admin's bookkeeping.
+        invoice_creation: { enabled: true },
+        metadata: { quillra_user_id: input.userId, quillra_top_up: "1" },
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+      });
+      if (!session.url) throw new Error("Stripe did not return a payment page.");
       return session.url;
     },
 
@@ -138,8 +178,28 @@ export function createStripeBillingGateway(options: {
         options.webhookSecret,
       );
       switch (event.type) {
-        case "checkout.session.completed": {
+        case "checkout.session.completed":
+        case "checkout.session.async_payment_succeeded": {
           const session = event.data.object;
+          if (session.mode === "payment") {
+            // Delayed methods such as SEPA complete first and pay later; only
+            // a paid session is credited, and the later event repeats this.
+            if (
+              session.metadata?.quillra_top_up !== "1" ||
+              session.payment_status !== "paid" ||
+              !session.customer ||
+              !session.amount_subtotal
+            ) {
+              return { type: "ignored" };
+            }
+            return {
+              type: "top_up_paid",
+              sessionId: session.id,
+              customerId:
+                typeof session.customer === "string" ? session.customer : session.customer.id,
+              amountCents: session.amount_subtotal,
+            };
+          }
           if (session.mode !== "setup" || !session.setup_intent || !session.customer) {
             return { type: "ignored" };
           }

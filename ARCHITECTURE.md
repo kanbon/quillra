@@ -263,7 +263,7 @@ includes, aliases, credential helpers, proxies, and SSH commands.
 /p/:projectId     -> Editor (chat + preview)
 /p/:projectId/settings  -> ProjectSettings
 /admin            -> InstanceSettings (owner-only tabs)
-/billing          -> Billing (a paying admin's payment method, estimate, invoices)
+/billing          -> Billing (a paying admin's AI balance, usage per client, website fee)
 ```
 
 Session state is checked centrally in `components/templates/SetupGate.tsx`
@@ -400,14 +400,17 @@ wrote is never replaced.
 
 ### Billing
 
-Optional Stripe billing lives in `services/billing.ts` (who pays, the charge
-calculation, the monthly run), `services/billing-stripe.ts` (the Stripe calls
-behind an interface), and `routes/billing.ts`. `projects.billing_user_id` names
-the admin who pays for a site. Every AI run copies that id onto its
-`agent_runs` row while billing is enabled, so a month's bill is a sum over
-runs and stays correct when a project is deleted or changes hands. The run
-claims a `(user, period)` row in `billing_invoices` before it calls Stripe,
-which makes it idempotent across retries and replicas. See
+Optional Stripe billing has two parts. `services/billing.ts` decides who pays
+and invoices the monthly fee per active website: `projects.billing_user_id`
+names the paying admin, the id is copied onto every `agent_runs` row while
+billing is enabled, and the daily run claims a `(user, period)` row in
+`billing_invoices` before it calls Stripe. `services/billing-balance.ts` holds
+the prepaid AI balance as a ledger (`billing_ledger`): free credit per
+website, Stripe top-ups and one negative entry per run, each booked once
+through a unique reference. The chat refuses a run when the admin's balance
+is used up, and each booking checks the admin's warning levels and mails
+them. `services/billing-stripe.ts` wraps the Stripe calls behind an
+interface, and `routes/billing.ts` serves both parts. Details are in
 [docs/billing.md](docs/billing.md).
 
 ### GitHub

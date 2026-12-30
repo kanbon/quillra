@@ -1,27 +1,44 @@
 /**
- * A team member's own billing: what it costs, whether a payment method is
- * saved, the running month's estimate and past invoices. Saving a card and
- * managing invoices happen on Stripe's hosted pages; this component only
- * redirects there and reads the result back from the API.
+ * A site admin's own billing. AI usage is paid from a prepaid balance, so
+ * the balance, its warnings and the usage per website come first. Below
+ * them sits everything about the monthly website fee: the saved payment
+ * method, the running month's estimate and past invoices. Payments happen
+ * on Stripe's hosted pages; this component only redirects there and reads
+ * the result back from the API.
  */
 
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/atoms/Button";
 import { Spinner } from "@/components/atoms/Spinner";
+import { BalanceCard } from "@/components/organisms/billing/BalanceCard";
+import { BalanceEntriesList } from "@/components/organisms/billing/BalanceEntriesList";
+import { BalanceWarningsForm } from "@/components/organisms/billing/BalanceWarningsForm";
 import { BillingEstimateTable } from "@/components/organisms/billing/BillingEstimateTable";
 import { BillingInvoicesTable } from "@/components/organisms/billing/BillingInvoicesTable";
+import { BillingUsageSection } from "@/components/organisms/billing/BillingUsageSection";
 import { useBilling } from "@/hooks/useBilling";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { formatEurCents, formatPercent } from "@/lib/billing";
 import { cn } from "@/lib/cn";
 
-type ReturnNotice = "saved" | "cancelled";
+type ReturnNotice = "saved" | "cancelled" | "topped-up";
+
+function isReturnNotice(value: string): value is ReturnNotice {
+  return value === "saved" || value === "cancelled" || value === "topped-up";
+}
 
 /** Stripe confirms a saved card by webhook, which can trail the redirect. */
 const SAVED_POLL_MS = 2000;
 const SAVED_POLL_ATTEMPTS = 8;
+
+/** A top-up is credited by webhook too, a moment after the redirect. */
+const TOP_UP_POLL_MS = 2000;
+const TOP_UP_POLL_ATTEMPTS = 5;
+
+/** The balance as first seen after returning from a top-up payment. */
+type TopUpBaseline = { balanceCents: number; newestTopUpId: string | null };
 
 export function BillingOverview() {
   const { t, language } = useT();
@@ -36,7 +53,7 @@ export function BillingOverview() {
   const returnParam = searchParams.get("billing");
   useEffect(() => {
     if (returnParam === null) return;
-    if (returnParam === "saved" || returnParam === "cancelled") setNotice(returnParam);
+    if (isReturnNotice(returnParam)) setNotice(returnParam);
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -58,6 +75,31 @@ export function BillingOverview() {
     }, SAVED_POLL_MS);
     return () => window.clearInterval(timer);
   }, [waitingForCard, refetch]);
+
+  // After a top-up, remember the balance as first loaded and poll until the
+  // credit shows: the balance went up or a newer top-up entry is listed.
+  const [topUpBaseline, setTopUpBaseline] = useState<TopUpBaseline | null>(null);
+  const balanceCents = data?.balance?.balanceCents ?? null;
+  const newestTopUpId = data?.balance?.entries.find((entry) => entry.kind === "top_up")?.id ?? null;
+  useEffect(() => {
+    if (notice !== "topped-up" || balanceCents === null) return;
+    setTopUpBaseline((current) => current ?? { balanceCents, newestTopUpId });
+  }, [notice, balanceCents, newestTopUpId]);
+  const topUpArrived =
+    topUpBaseline !== null &&
+    balanceCents !== null &&
+    (balanceCents > topUpBaseline.balanceCents || newestTopUpId !== topUpBaseline.newestTopUpId);
+  const waitingForTopUp = notice === "topped-up" && topUpBaseline !== null && !topUpArrived;
+  useEffect(() => {
+    if (!waitingForTopUp) return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      void refetch();
+      if (attempts >= TOP_UP_POLL_ATTEMPTS) window.clearInterval(timer);
+    }, TOP_UP_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [waitingForTopUp, refetch]);
 
   async function openStripe(path: "/api/billing/payment-method" | "/api/billing/portal") {
     setRedirecting(true);
@@ -136,18 +178,31 @@ export function BillingOverview() {
         <output
           className={cn(
             "block rounded-lg border px-4 py-3 text-[13px]",
-            notice === "saved"
+            notice !== "cancelled"
               ? "border-green-200 bg-green-50 text-green-800"
               : "border-neutral-200 bg-white text-neutral-700",
           )}
         >
           {notice === "cancelled"
             ? t("billing.noticeCancelled")
-            : waitingForCard
-              ? t("billing.noticeSavedPending")
-              : t("billing.noticeSaved")}
+            : notice === "topped-up"
+              ? topUpArrived
+                ? t("billing.noticeToppedUp")
+                : t("billing.noticeToppedUpPending")
+              : waitingForCard
+                ? t("billing.noticeSavedPending")
+                : t("billing.noticeSaved")}
         </output>
       )}
+
+      {data.balance && (
+        <>
+          <BalanceCard balance={data.balance} pricing={data.pricing} />
+          <BalanceWarningsForm warnings={data.balance.warnings} />
+        </>
+      )}
+      <BillingUsageSection />
+      {data.balance && <BalanceEntriesList entries={data.balance.entries} />}
 
       <section className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm">
         <h2 className="text-[15px] font-semibold text-neutral-900">{t("billing.pricingTitle")}</h2>

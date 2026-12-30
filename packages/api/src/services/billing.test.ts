@@ -10,7 +10,6 @@ let setSettings: typeof import("./instance-settings.js")["setInstanceSettingsAto
 
 const PERIOD = "2026-11";
 const IN_PERIOD = new Date("2026-11-15T12:00:00Z");
-const RATE = 0.9;
 
 function fakeGateway(overrides: Partial<StripeBillingGateway> = {}) {
   const createInvoice = vi.fn(async (input: CreateInvoiceInput) => ({
@@ -23,6 +22,7 @@ function fakeGateway(overrides: Partial<StripeBillingGateway> = {}) {
     createSetupSession: vi.fn(async () => "https://checkout.stripe.test/setup"),
     createPortalSession: vi.fn(async () => "https://billing.stripe.test/portal"),
     setDefaultPaymentMethod: vi.fn(async () => undefined),
+    createTopUpSession: vi.fn(async () => "https://checkout.stripe.test/top-up"),
     createInvoice,
     parseWebhookEvent: vi.fn(async () => ({ type: "ignored" as const })),
     ...overrides,
@@ -70,7 +70,7 @@ async function enableBilling(extra: { key: string; value: string }[] = []) {
 }
 
 function run(gateway: StripeBillingGateway) {
-  return billing.runMonthlyBilling(PERIOD, { gateway, fetchUsdToEurRate: async () => RATE });
+  return billing.runMonthlyBilling(PERIOD, { gateway });
 }
 
 beforeEach(async () => {
@@ -84,29 +84,29 @@ beforeEach(async () => {
 });
 
 describe("charge calculation", () => {
-  it("charges the flat fee per active site plus AI cost with the markup, in euro cents", () => {
+  it("charges the flat fee per active site and lists AI usage without invoicing it", () => {
     const charge = billing.computeCharge(
       [
         { projectId: "a", projectName: "Alpha", runs: 3, aiCostUsd: 10 },
         { projectId: "b", projectName: "Beta", runs: 1, aiCostUsd: 0.5 },
         { projectId: "c", projectName: "Idle", runs: 0, aiCostUsd: 0 },
       ],
-      { siteFeeCents: 2000, aiMarkupPercent: 5, usdToEurRate: 0.9 },
+      { siteFeeCents: 1400 },
     );
 
     expect(charge.activeSites).toBe(2);
-    expect(charge.siteFeeCents).toBe(4000);
-    // 10 USD * 1.05 * 0.9 = 9.45 EUR; 0.50 USD * 1.05 * 0.9 = 0.4725 EUR.
-    expect(charge.lines.map((line) => line.aiFeeCents)).toEqual([945, 47]);
-    expect(charge.aiFeeCents).toBe(992);
-    expect(charge.totalCents).toBe(4992);
+    expect(charge.siteFeeCents).toBe(2800);
+    // AI usage is paid from the prepaid balance and never invoiced.
+    expect(charge.lines.map((line) => line.aiFeeCents)).toEqual([0, 0]);
+    expect(charge.aiFeeCents).toBe(0);
+    expect(charge.totalCents).toBe(2800);
     expect(charge.aiCostUsd).toBeCloseTo(10.5);
   });
 
   it("charges nothing when no site was active", () => {
     const charge = billing.computeCharge(
       [{ projectId: "c", projectName: "Idle", runs: 0, aiCostUsd: 0 }],
-      { siteFeeCents: 2000, aiMarkupPercent: 5, usdToEurRate: 0.9 },
+      { siteFeeCents: 1400 },
     );
     expect(charge).toMatchObject({ activeSites: 0, totalCents: 0, lines: [] });
   });
@@ -134,7 +134,7 @@ describe("monthly invoicing", () => {
     expect(createInvoice).not.toHaveBeenCalled();
   });
 
-  it("invoices the paying admin for active sites and their AI usage, once", async () => {
+  it("invoices the paying admin the fee of 14 euros per active site, once", async () => {
     await enableBilling();
     await addProject("p1", "Alpha", "friend");
     await addProject("p2", "Beta", "friend");
@@ -161,8 +161,10 @@ describe("monthly invoicing", () => {
       chargeAutomatically: false,
       automaticTax: false,
     });
-    expect(input?.lines.map((line) => line.amountCents)).toEqual([2000, 945, 2000, 47]);
-    expect(input?.lines[1]?.description).toContain("USD 10.00 plus 5%");
+    expect(input?.lines).toEqual([
+      { description: 'Website "Alpha": monthly fee', amountCents: 1400 },
+      { description: 'Website "Beta": monthly fee', amountCents: 1400 },
+    ]);
 
     expect(
       await sqlGet(
@@ -175,9 +177,9 @@ describe("monthly invoicing", () => {
       period: PERIOD,
       status: "open",
       active_sites: 2,
-      site_fee_cents: 4000,
-      ai_fee_cents: 992,
-      total_cents: 4992,
+      site_fee_cents: 2800,
+      ai_fee_cents: 0,
+      total_cents: 2800,
       stripe_invoice_id: `in_quillra-friend-${PERIOD}`,
     });
 
@@ -187,24 +189,19 @@ describe("monthly invoicing", () => {
     expect(await sqlAll("SELECT id FROM billing_invoices")).toHaveLength(1);
   });
 
-  it("applies the configured prices and a fixed exchange rate", async () => {
+  it("applies the configured site fee and tax setting", async () => {
     await enableBilling([
       { key: "BILLING_SITE_FEE_EUR", value: "30" },
-      { key: "BILLING_AI_MARKUP_PERCENT", value: "10" },
-      { key: "BILLING_USD_EUR_RATE", value: "0.5" },
       { key: "BILLING_AUTOMATIC_TAX", value: "true" },
     ]);
     await addProject("p1", "Alpha", "friend");
     await addRun("p1", "friend", 10);
     const { gateway, createInvoice } = fakeGateway();
-    const fetchUsdToEurRate = vi.fn(async () => RATE);
 
-    await billing.runMonthlyBilling(PERIOD, { gateway, fetchUsdToEurRate });
+    await billing.runMonthlyBilling(PERIOD, { gateway });
 
-    expect(fetchUsdToEurRate).not.toHaveBeenCalled();
     const input = createInvoice.mock.calls[0]?.[0];
-    // 10 USD * 1.10 * 0.5 = 5.50 EUR.
-    expect(input?.lines.map((line) => line.amountCents)).toEqual([3000, 550]);
+    expect(input?.lines.map((line) => line.amountCents)).toEqual([3000]);
     expect(input?.automaticTax).toBe(true);
   });
 
@@ -263,23 +260,22 @@ describe("monthly invoicing", () => {
       error: "Stripe is unavailable",
     });
 
-    // More usage is recorded late and the rate moves before the retry.
-    await addRun("p1", "friend", 100);
+    // A second site becomes active late and the fee changes before the retry.
+    await addProject("p2", "Beta", "friend");
+    await addRun("p2", "friend", 100);
+    await setSettings([{ key: "BILLING_SITE_FEE_EUR", value: "99" }]);
     const working = fakeGateway();
     await expect(
-      billing.runMonthlyBilling(PERIOD, {
-        gateway: working.gateway,
-        fetchUsdToEurRate: async () => 2,
-      }),
+      billing.runMonthlyBilling(PERIOD, { gateway: working.gateway }),
     ).resolves.toMatchObject({ invoiced: 1, failed: 0 });
 
     expect(working.createInvoice.mock.calls[0]?.[0].lines.map((line) => line.amountCents)).toEqual([
-      2000, 945,
+      1400,
     ]);
     expect(await sqlGet("SELECT status, error, total_cents FROM billing_invoices")).toEqual({
       status: "open",
       error: null,
-      total_cents: 2945,
+      total_cents: 1400,
     });
   });
 });

@@ -67,7 +67,7 @@ Designed for agencies passing Anthropic costs on to the customer.
 - **Organisation usage dashboard** with a per-user drill-down, 12-month chart + monthly / per-project / per-model tables
 - **Warn + hard-cap thresholds** at global, per-role, or per-user scope. Owners bypass caps; everyone else sees a friendly "please contact the site owner" message when they hit one, and the warning email reaches you first
 - **Monthly usage report** emailed to opted-in users, pass-through billing to clients, one click to enable per user
-- **Stripe billing for site admins** (optional): a flat monthly fee per active website plus AI usage at cost with a markup, invoiced automatically to the admin who created the site. See [docs/billing.md](./docs/billing.md)
+- **Stripe billing for site admins** (optional): a monthly fee per active website charged to the admin's card, and AI usage paid in advance from a prepaid balance with a free starting credit per website, top-ups, low-balance mails and a usage report per client. See [docs/billing.md](docs/billing.md).
 
 ### One-click migrate to Astro
 

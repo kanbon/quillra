@@ -1,7 +1,8 @@
 /**
  * Shapes returned by the billing API (packages/api/src/routes/billing.ts)
- * and the formatters every billing surface shares. Charges are net euro
- * cents; the AI cost behind them is the API cost in US dollars.
+ * and the formatters every billing surface shares. All amounts are net
+ * euro cents. The monthly invoice covers the website fee only; AI usage
+ * is deducted from the admin's prepaid balance.
  */
 import type { Language } from "@/i18n/dictionaries";
 
@@ -43,13 +44,86 @@ export type BillingPricing = {
   aiMarkupPercent: number;
 };
 
+export type BalanceWarnings = {
+  /** Warn when the balance lasts only this many more days, e.g. [3, 1]. */
+  days: number[];
+  /** Fixed minimum that also triggers a warning. */
+  minCents: number;
+  defaults: { days: number[]; minCents: number };
+  /** Balance levels that currently trigger a warning mail, highest first. */
+  thresholdsCents: number[];
+};
+
+export type BalanceEntryKind = "welcome_credit" | "top_up" | "adjustment";
+
+export type BalanceEntry = {
+  id: string;
+  kind: BalanceEntryKind;
+  amountCents: number;
+  createdAt: string;
+  projectName: string | null;
+  note: string | null;
+};
+
+export type BalanceTopUpLimits = {
+  minCents: number;
+  maxCents: number;
+  presetsCents: number[];
+};
+
+export type BillingBalance = {
+  /** May be negative. */
+  balanceCents: number;
+  /** True when AI runs are stopped until the admin tops up. */
+  blocked: boolean;
+  /** Free credit each new website adds. */
+  welcomeCreditCents: number;
+  usage7dCents: number;
+  /** Null until 7 days of usage data exist. */
+  dailyBurnCents: number | null;
+  /** Null when `dailyBurnCents` is null or 0. */
+  runwayDays: number | null;
+  warnings: BalanceWarnings;
+  topUp: BalanceTopUpLimits;
+  entries: BalanceEntry[];
+};
+
 export type BillingResponse = {
   enabled: boolean;
   billable: boolean;
   hasPaymentMethod: boolean;
   pricing: BillingPricing;
   estimate: BillingEstimate | null;
+  /** Null in the same cases as `estimate`: the owner, or billing off. */
+  balance: BillingBalance | null;
   invoices: BillingInvoice[];
+};
+
+export type BillingUsageRole = "admin" | "editor" | "client";
+
+export type BillingUsageMember = {
+  userId: string | null;
+  name: string;
+  email: string | null;
+  role: BillingUsageRole | null;
+  runs: number;
+  costCents: number;
+};
+
+export type BillingUsageSite = {
+  projectId: string;
+  projectName: string;
+  runs: number;
+  costCents: number;
+  members: BillingUsageMember[];
+};
+
+export type BillingUsageResponse = {
+  period: string;
+  /** Months that have usage, newest first. Always contains the current month. */
+  periods: string[];
+  totalCents: number;
+  sites: BillingUsageSite[];
 };
 
 export type BillingAdminRow = {
@@ -58,6 +132,7 @@ export type BillingAdminRow = {
   email: string;
   hasPaymentMethod: boolean;
   sites: number;
+  balanceCents: number;
   estimate: {
     activeSites: number;
     aiCostUsd: number;
@@ -90,6 +165,7 @@ export type BillingRunResult = {
 /** Query key of `GET /api/billing`, shared by the page and the account menu. */
 export const BILLING_QUERY_KEY = ["billing"] as const;
 export const BILLING_ADMIN_QUERY_KEY = ["billing", "admin-overview"] as const;
+export const BILLING_USAGE_QUERY_KEY = ["billing", "usage"] as const;
 
 /** Error code of `POST /api/projects` when a payment method is missing. */
 export const BILLING_SETUP_REQUIRED = "billing-setup-required";
@@ -125,4 +201,33 @@ export function formatBillingPeriod(period: string, language: Language): string 
     year: "numeric",
     timeZone: "UTC",
   }).format(date);
+}
+
+/**
+ * A euro amount typed by a person ("25", "25,50", "25.5") as whole cents.
+ * Null when it is empty, has more than two decimals or is no number.
+ */
+export function parseEurToCents(raw: string): number | null {
+  const match = /^(-?)(\d+)(?:[.,](\d{1,2}))?$/.exec(raw.trim());
+  if (!match) return null;
+  const cents = Number(match[2]) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents)) return null;
+  return match[1] === "-" && cents !== 0 ? -cents : cents;
+}
+
+/** Cents as an editable euro amount without a currency sign: 2000 is "20", 2050 is "20.50". */
+export function centsToEurInput(cents: number): string {
+  return cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2);
+}
+
+/** A day count with at most one decimal, in the UI language. */
+export function formatDayCount(days: number, language: Language): string {
+  return new Intl.NumberFormat(language, { maximumFractionDigits: days < 10 ? 1 : 0 }).format(days);
+}
+
+/** "20,00 €, 12,00 € und 4,00 €": a list of amounts joined in the UI language. */
+export function formatEurCentsList(cents: number[], language: Language): string {
+  return new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(
+    cents.map((value) => formatEurCents(value, language)),
+  );
 }

@@ -60,7 +60,8 @@ describe("billing routes", () => {
     expect(await response.json()).toMatchObject({
       enabled: false,
       billable: false,
-      pricing: { siteFeeCents: 2000, aiMarkupPercent: 5 },
+      pricing: { siteFeeCents: 1400, aiMarkupPercent: 5 },
+      balance: null,
     });
   });
 
@@ -80,12 +81,95 @@ describe("billing routes", () => {
       enabled: true,
       billable: true,
       hasPaymentMethod: false,
-      estimate: { activeSites: 1, siteFeeCents: 2000, aiFeeCents: 945, totalCents: 2945 },
+      // The invoice estimate holds the website fee only.
+      estimate: { activeSites: 1, siteFeeCents: 1400, aiFeeCents: 0, totalCents: 1400 },
       invoices: [],
+      // One website, so one free starting credit of 20 euros.
+      balance: {
+        balanceCents: 2000,
+        blocked: false,
+        welcomeCreditCents: 2000,
+        warnings: { days: [3, 1], minCents: 2000, thresholdsCents: [] },
+        topUp: { minCents: 1000, maxCents: 200000 },
+        entries: [{ kind: "welcome_credit", amountCents: 2000, projectName: "Alpha" }],
+      },
     });
 
     const owner = await (await buildApp({ userId: "owner" })).request("/");
-    expect(await owner.json()).toMatchObject({ enabled: true, billable: false, estimate: null });
+    expect(await owner.json()).toMatchObject({
+      enabled: true,
+      billable: false,
+      estimate: null,
+      balance: null,
+    });
+  });
+
+  it("validates top-ups and warning settings and shows usage per client", async () => {
+    await enableBilling();
+    await sqlRun(
+      `INSERT INTO projects (id, name, github_repo_full_name, billing_user_id)
+       VALUES ('p1', 'Alpha', 'example/site', 'friend')`,
+    );
+    const app = await buildApp({ userId: "friend" });
+    const send = (path: string, method: string, body: unknown) =>
+      app.request(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    expect((await send("/top-up", "POST", { amountCents: 500 })).status).toBe(400);
+    expect((await send("/top-up", "POST", { amountCents: 10.5 })).status).toBe(400);
+    expect((await send("/top-up", "POST", { amountCents: 500_000 })).status).toBe(400);
+
+    expect((await send("/balance-warnings", "PUT", { days: [], minCents: 0 })).status).toBe(400);
+    expect((await send("/balance-warnings", "PUT", { days: [0], minCents: 0 })).status).toBe(400);
+    const saved = await send("/balance-warnings", "PUT", { days: [2, 5], minCents: 5000 });
+    expect(await saved.json()).toMatchObject({ warnings: { days: [5, 2], minCents: 5000 } });
+
+    const { chargeRun } = await import("../services/billing-balance.js");
+    await chargeRun({
+      agentRunId: "run-1",
+      projectId: "p1",
+      billingUserId: "friend",
+      runUserId: "friend",
+      costUsd: 10,
+    });
+    const usage = await app.request("/usage");
+    expect(await usage.json()).toMatchObject({
+      // 10 USD plus 5% at the fixed rate of 0.9.
+      totalCents: 945,
+      sites: [{ projectName: "Alpha", runs: 1, costCents: 945, members: [{ userId: "friend" }] }],
+    });
+    expect((await app.request("/usage?period=2026-13")).status).toBe(400);
+  });
+
+  it("lets only the owner adjust an admin's balance", async () => {
+    await enableBilling();
+    await sqlRun(
+      `INSERT INTO projects (id, name, github_repo_full_name, billing_user_id)
+       VALUES ('p1', 'Alpha', 'example/site', 'friend')`,
+    );
+    const credit = (userId: string, body: unknown) =>
+      buildApp({ userId }).then((app) =>
+        app.request("/admin/credit", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    expect((await credit("friend", { userId: "friend", amountCents: 5000 })).status).toBe(403);
+    expect((await credit("owner", { userId: "friend", amountCents: 0 })).status).toBe(400);
+    expect((await credit("owner", { userId: "owner", amountCents: 5000 })).status).toBe(404);
+    const granted = await credit("owner", { userId: "friend", amountCents: 5000, note: "Launch" });
+    expect(await granted.json()).toEqual({ balanceCents: 7000 });
+
+    const overview = await (await buildApp({ userId: "owner" })).request("/admin/overview");
+    expect(await overview.json()).toMatchObject({
+      pricing: { siteFeeCents: 1400, welcomeCreditCents: 2000 },
+      admins: [{ userId: "friend", balanceCents: 7000 }],
+    });
   });
 
   it("keeps the overview and the manual run for the owner", async () => {

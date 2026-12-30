@@ -25,6 +25,16 @@ import {
   listBillingInvoices,
   runMonthlyBilling,
 } from "../services/billing.js";
+import {
+  adjustBalance,
+  createTopUpUrl,
+  getBalanceCents,
+  getBalanceOverview,
+  getWarningsView,
+  TOP_UP_LIMITS,
+  updateWarningSettings,
+  usageByClient,
+} from "../services/billing-balance.js";
 
 type Variables = {
   user: SessionUser | null;
@@ -79,12 +89,14 @@ export const billingRouter = new Hono<{ Variables: Variables }>()
         pricing,
         estimate: null,
         invoices: [],
+        balance: null,
       });
     }
-    const [paymentMethod, estimate, invoices] = await Promise.all([
+    const [paymentMethod, estimate, invoices, balance] = await Promise.all([
       hasPaymentMethod(r.user.id),
       estimateBillingPeriod(r.user.id),
       listBillingInvoices(r.user.id),
+      getBalanceOverview(r.user.id),
     ]);
     return c.json({
       enabled: true,
@@ -93,7 +105,70 @@ export const billingRouter = new Hono<{ Variables: Variables }>()
       pricing,
       estimate,
       invoices,
+      balance,
     });
+  })
+  /** Pay a one-off amount into the prepaid AI balance on Stripe's page. */
+  .post("/top-up", async (c) => {
+    const r = await requireTeamUser(c);
+    if ("error" in r) return r.error;
+    if (!(await getBillingSettings()).enabled || r.isOwner) {
+      return c.json({ error: "Billing is not enabled." }, 400);
+    }
+    const parsed = z
+      .object({
+        amountCents: z.number().int().min(TOP_UP_LIMITS.minCents).max(TOP_UP_LIMITS.maxCents),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: `Choose an amount between EUR ${TOP_UP_LIMITS.minCents / 100} and EUR ${
+            TOP_UP_LIMITS.maxCents / 100
+          }.`,
+        },
+        400,
+      );
+    }
+    try {
+      return c.json({
+        url: await createTopUpUrl(r.user.id, parsed.data.amountCents, billingReturnUrl()),
+      });
+    } catch (error) {
+      console.error("[billing] could not start a top-up:", error);
+      return c.json({ error: "Stripe could not open the payment page. Try again later." }, 502);
+    }
+  })
+  .put("/balance-warnings", async (c) => {
+    const r = await requireTeamUser(c);
+    if ("error" in r) return r.error;
+    if (!(await getBillingSettings()).enabled || r.isOwner) {
+      return c.json({ error: "Billing is not enabled." }, 400);
+    }
+    const parsed = z
+      .object({
+        days: z.array(z.number().int().min(1).max(60)).min(1).max(3),
+        minCents: z.number().int().min(0).max(100_000),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json(
+        { error: "Give one to three whole numbers of days and a minimum of at most EUR 1000." },
+        400,
+      );
+    }
+    await updateWarningSettings(r.user.id, parsed.data);
+    return c.json({ warnings: await getWarningsView(r.user.id) });
+  })
+  /** What each website and person used, so an admin can bill their clients. */
+  .get("/usage", async (c) => {
+    const r = await requireTeamUser(c);
+    if ("error" in r) return r.error;
+    const period = c.req.query("period");
+    if (period !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+      return c.json({ error: "Period must look like 2026-11." }, 400);
+    }
+    return c.json(await usageByClient(r.user.id, period));
   })
   .post("/payment-method", async (c) => {
     const r = await requireTeamUser(c);
@@ -145,12 +220,14 @@ export const billingRouter = new Hono<{ Variables: Variables }>()
     const admins = await listBillingAdmins();
     const rows = await Promise.all(
       admins.map(async (admin) => {
-        const [estimate, invoices] = await Promise.all([
+        const [estimate, invoices, balanceCents] = await Promise.all([
           estimateBillingPeriod(admin.userId, period),
           listBillingInvoices(admin.userId, 6),
+          settings.enabled ? getBalanceCents(admin.userId) : Promise.resolve(0),
         ]);
         return {
           ...admin,
+          balanceCents,
           estimate: {
             activeSites: estimate.activeSites,
             aiCostUsd: estimate.aiCostUsd,
@@ -167,6 +244,7 @@ export const billingRouter = new Hono<{ Variables: Variables }>()
       webhookConfigured: Boolean(settings.stripeWebhookSecret),
       pricing: {
         siteFeeCents: settings.siteFeeCents,
+        welcomeCreditCents: settings.welcomeCreditCents,
         aiMarkupPercent: settings.aiMarkupPercent,
         fixedUsdToEurRate: settings.fixedUsdToEurRate,
         automaticTax: settings.automaticTax,
@@ -174,6 +252,34 @@ export const billingRouter = new Hono<{ Variables: Variables }>()
       period,
       admins: rows,
     });
+  })
+  /** The owner adds or removes AI credit for an admin by hand. */
+  .post("/admin/credit", async (c) => {
+    const r = await requireOwner(c);
+    if ("error" in r) return r.error;
+    const parsed = z
+      .object({
+        userId: z.string().min(1),
+        amountCents: z
+          .number()
+          .int()
+          .min(-1_000_000)
+          .max(1_000_000)
+          .refine((value) => value !== 0),
+        note: z.string().trim().max(200).optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Give a user and a non-zero amount." }, 400);
+    const admins = await listBillingAdmins();
+    if (!admins.some((admin) => admin.userId === parsed.data.userId)) {
+      return c.json({ error: "This user does not pay for any website." }, 404);
+    }
+    const balanceCents = await adjustBalance({
+      userId: parsed.data.userId,
+      amountCents: parsed.data.amountCents,
+      note: parsed.data.note || null,
+    });
+    return c.json({ balanceCents });
   })
   /** Invoice a period now instead of waiting for the daily run. Idempotent. */
   .post("/admin/run", async (c) => {

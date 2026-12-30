@@ -1,7 +1,9 @@
 /**
  * Owner settings for billing site admins through Stripe: the Stripe keys,
- * the switch, prices, the exchange rate and tax, plus an overview of who
- * pays and a manual invoice run for the month that just ended.
+ * the switch, prices, the free credit per new website, the exchange rate
+ * and tax, plus an overview of who pays with each admin's prepaid balance,
+ * a form to add or remove credit, and a manual invoice run for the month
+ * that just ended.
  *
  * The settings are ordinary instance settings: read from the status the
  * page shell fetched and written through /api/setup/save like every other
@@ -28,6 +30,7 @@ import {
   formatEurCents,
   formatPercent,
 } from "@/lib/billing";
+import { AdminCreditForm } from "./AdminCreditForm";
 import { getStatus, type StatusResponse } from "./types";
 
 type Props = {
@@ -42,6 +45,10 @@ const WEBHOOK_EVENTS = [
   "invoice.voided",
 ] as const;
 
+/** Server defaults, shown as placeholders while a field is empty. */
+const DEFAULT_SITE_FEE_EUR = "14";
+const DEFAULT_WELCOME_CREDIT_EUR = "20";
+
 const LABEL_CLASS =
   "mb-1.5 block text-[12px] font-semibold uppercase tracking-wider text-neutral-600";
 
@@ -50,6 +57,7 @@ function settingsFrom(status: StatusResponse | null) {
     enabled: status?.values.BILLING_ENABLED?.value === "true",
     automaticTax: status?.values.BILLING_AUTOMATIC_TAX?.value === "true",
     siteFee: status?.values.BILLING_SITE_FEE_EUR?.value ?? "",
+    welcomeCredit: status?.values.BILLING_WELCOME_CREDIT_EUR?.value ?? "",
     markup: status?.values.BILLING_AI_MARKUP_PERCENT?.value ?? "",
     rate: status?.values.BILLING_USD_EUR_RATE?.value ?? "",
   };
@@ -80,6 +88,7 @@ export function BillingTab({ status, onSaved }: Props) {
   const [enabled, setEnabled] = useState(previous.enabled);
   const [automaticTax, setAutomaticTax] = useState(previous.automaticTax);
   const [siteFee, setSiteFee] = useState(previous.siteFee);
+  const [welcomeCredit, setWelcomeCredit] = useState(previous.welcomeCredit);
   const [markup, setMarkup] = useState(previous.markup);
   const [rate, setRate] = useState(previous.rate);
   const [secretEditing, setSecretEditing] = useState(false);
@@ -108,6 +117,7 @@ export function BillingTab({ status, onSaved }: Props) {
     setEnabled(next.enabled);
     setAutomaticTax(next.automaticTax);
     setSiteFee(next.siteFee);
+    setWelcomeCredit(next.welcomeCredit);
     setMarkup(next.markup);
     setRate(next.rate);
     setSecretEditing(false);
@@ -117,9 +127,10 @@ export function BillingTab({ status, onSaved }: Props) {
   }, [status]);
 
   const siteFeeValid = isValidAmount(siteFee, true);
+  const welcomeCreditValid = isValidAmount(welcomeCredit, true);
   const markupValid = isValidAmount(markup, true);
   const rateValid = isValidAmount(rate, false);
-  const formValid = siteFeeValid && markupValid && rateValid;
+  const formValid = siteFeeValid && welcomeCreditValid && markupValid && rateValid;
 
   function buildPayload(): Record<string, string | null> {
     const values: Record<string, string | null> = {};
@@ -130,6 +141,9 @@ export function BillingTab({ status, onSaved }: Props) {
       values.BILLING_AUTOMATIC_TAX = automaticTax ? "true" : "false";
     }
     if (siteFee.trim() !== previous.siteFee) values.BILLING_SITE_FEE_EUR = normalizeAmount(siteFee);
+    if (welcomeCredit.trim() !== previous.welcomeCredit) {
+      values.BILLING_WELCOME_CREDIT_EUR = normalizeAmount(welcomeCredit);
+    }
     if (markup.trim() !== previous.markup) {
       values.BILLING_AI_MARKUP_PERCENT = normalizeAmount(markup);
     }
@@ -264,9 +278,20 @@ export function BillingTab({ status, onSaved }: Props) {
           label={t("billingSettings.siteFeeLabel")}
           value={siteFee}
           onChange={setSiteFee}
-          placeholder={overview ? String(overview.pricing.siteFeeCents / 100) : undefined}
-          help={t("billingSettings.defaultHelp")}
+          placeholder={
+            overview ? String(overview.pricing.siteFeeCents / 100) : DEFAULT_SITE_FEE_EUR
+          }
+          help={t("billingSettings.siteFeeHelp")}
           error={siteFeeValid ? null : t("billingSettings.invalidAmount")}
+        />
+        <AmountField
+          id="billing-welcome-credit"
+          label={t("billingSettings.welcomeCreditLabel")}
+          value={welcomeCredit}
+          onChange={setWelcomeCredit}
+          placeholder={DEFAULT_WELCOME_CREDIT_EUR}
+          help={t("billingSettings.welcomeCreditHelp")}
+          error={welcomeCreditValid ? null : t("billingSettings.invalidAmount")}
         />
         <AmountField
           id="billing-markup"
@@ -274,10 +299,10 @@ export function BillingTab({ status, onSaved }: Props) {
           value={markup}
           onChange={setMarkup}
           placeholder={overview ? String(overview.pricing.aiMarkupPercent) : undefined}
-          help={t("billingSettings.defaultHelp")}
+          help={t("billingSettings.markupHelp")}
           error={markupValid ? null : t("billingSettings.invalidAmount")}
         />
-        <div className="sm:col-span-2">
+        <div>
           <AmountField
             id="billing-rate"
             label={t("billingSettings.rateLabel")}
@@ -323,12 +348,13 @@ export function BillingTab({ status, onSaved }: Props) {
           </div>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-neutral-200 bg-white">
-            <table className="w-full min-w-[560px] border-collapse text-[12px]">
+            <table className="w-full min-w-[640px] border-collapse text-[12px]">
               <thead className="bg-neutral-50/60 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
                 <tr>
                   <th className="px-3 py-2 text-left">{t("billingSettings.colAdmin")}</th>
                   <th className="px-3 py-2 text-right">{t("billingSettings.colWebsites")}</th>
                   <th className="px-3 py-2 text-left">{t("billingSettings.colPaymentMethod")}</th>
+                  <th className="px-3 py-2 text-right">{t("billingSettings.colBalance")}</th>
                   <th className="px-3 py-2 text-right">
                     {t("billingSettings.colEstimate", { month: estimateMonth })}
                   </th>
@@ -355,6 +381,15 @@ export function BillingTab({ status, onSaved }: Props) {
                         ) : (
                           <span className="font-medium text-amber-700">{t("common.no")}</span>
                         )}
+                      </td>
+                      <td
+                        className={
+                          admin.balanceCents <= 0
+                            ? "px-3 py-2 text-right align-top tabular-nums font-medium text-red-700"
+                            : "px-3 py-2 text-right align-top tabular-nums font-medium text-neutral-900"
+                        }
+                      >
+                        {formatEurCents(admin.balanceCents, language)}
                       </td>
                       <td className="px-3 py-2 text-right align-top tabular-nums font-medium text-neutral-900">
                         {formatEurCents(admin.estimate.totalCents, language)}
@@ -387,6 +422,18 @@ export function BillingTab({ status, onSaved }: Props) {
           </p>
         )}
       </section>
+
+      {overview && overview.admins.length > 0 && (
+        <section>
+          <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+            {t("billingSettings.creditTitle")}
+          </h3>
+          <p className="mb-3 text-[12px] leading-snug text-neutral-500">
+            {t("billingSettings.creditHelp")}
+          </p>
+          <AdminCreditForm admins={overview.admins} />
+        </section>
+      )}
 
       <section>
         <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">

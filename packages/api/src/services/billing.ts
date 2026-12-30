@@ -5,11 +5,12 @@
  * Clients and editors never pay, and projects created by the instance owner
  * are not billed.
  *
- * What they pay, per calendar month (UTC), net:
- *   - a flat fee for every active site: a project with at least one AI run
- *     in that month, and
- *   - the AI usage of those sites at the recorded API cost plus a markup,
- *     converted from US dollars to euros.
+ * What this module invoices, per calendar month (UTC), net: a flat fee for
+ * every active site, which is a project with at least one AI run in that
+ * month. The fee is charged to the admin's saved card.
+ *
+ * AI usage is not on that invoice. It is paid in advance from the admin's
+ * prepaid balance (services/billing-balance.ts).
  *
  * A run counts towards a bill only when it carries a billing user, and that
  * is copied onto the run only while billing is enabled. Switching billing on
@@ -32,16 +33,18 @@ import {
   type StripeBillingEvent,
   type StripeBillingGateway,
 } from "./billing-stripe.js";
-import { getUsdToEurRate } from "./exchange-rate.js";
 import { getInstanceSetting } from "./instance-settings.js";
 
-const DEFAULT_SITE_FEE_EUR = 20;
+const DEFAULT_SITE_FEE_EUR = 14;
+const DEFAULT_WELCOME_CREDIT_EUR = 20;
 const DEFAULT_AI_MARKUP_PERCENT = 5;
 
 export type BillingSettings = {
   /** True only when the switch is on and a Stripe key is configured. */
   enabled: boolean;
   siteFeeCents: number;
+  /** Free AI credit that every new website adds to its admin's balance. */
+  welcomeCreditCents: number;
   aiMarkupPercent: number;
   /** Operator-set euros per dollar; null means "use the ECB reference rate". */
   fixedUsdToEurRate: number | null;
@@ -57,20 +60,32 @@ function parseNonNegative(raw: string | undefined, fallback: number): number {
 }
 
 export async function getBillingSettings(): Promise<BillingSettings> {
-  const [enabledFlag, secretKey, webhookSecret, siteFee, markup, fixedRate, automaticTax] =
-    await Promise.all([
-      getInstanceSetting("BILLING_ENABLED"),
-      getInstanceSetting("STRIPE_SECRET_KEY"),
-      getInstanceSetting("STRIPE_WEBHOOK_SECRET"),
-      getInstanceSetting("BILLING_SITE_FEE_EUR"),
-      getInstanceSetting("BILLING_AI_MARKUP_PERCENT"),
-      getInstanceSetting("BILLING_USD_EUR_RATE"),
-      getInstanceSetting("BILLING_AUTOMATIC_TAX"),
-    ]);
+  const [
+    enabledFlag,
+    secretKey,
+    webhookSecret,
+    siteFee,
+    markup,
+    fixedRate,
+    automaticTax,
+    welcomeCredit,
+  ] = await Promise.all([
+    getInstanceSetting("BILLING_ENABLED"),
+    getInstanceSetting("STRIPE_SECRET_KEY"),
+    getInstanceSetting("STRIPE_WEBHOOK_SECRET"),
+    getInstanceSetting("BILLING_SITE_FEE_EUR"),
+    getInstanceSetting("BILLING_AI_MARKUP_PERCENT"),
+    getInstanceSetting("BILLING_USD_EUR_RATE"),
+    getInstanceSetting("BILLING_AUTOMATIC_TAX"),
+    getInstanceSetting("BILLING_WELCOME_CREDIT_EUR"),
+  ]);
   const rate = parseNonNegative(fixedRate, 0);
   return {
     enabled: enabledFlag === "true" && Boolean(secretKey),
     siteFeeCents: Math.round(parseNonNegative(siteFee, DEFAULT_SITE_FEE_EUR) * 100),
+    welcomeCreditCents: Math.round(
+      parseNonNegative(welcomeCredit, DEFAULT_WELCOME_CREDIT_EUR) * 100,
+    ),
     aiMarkupPercent: parseNonNegative(markup, DEFAULT_AI_MARKUP_PERCENT),
     fixedUsdToEurRate: rate > 0 ? rate : null,
     automaticTax: automaticTax === "true",
@@ -126,22 +141,21 @@ export type Charge = {
 };
 
 /**
- * Turn a month's usage into net euro amounts. Only sites with at least one
- * run are active; each active site pays the flat fee plus its own AI usage
- * with the markup, converted at `usdToEurRate` and rounded to whole cents.
+ * Turn a month's usage into the invoiced amounts. Only sites with at least
+ * one run are active, and each active site pays the flat fee. AI usage is
+ * listed for information; it was already paid from the prepaid balance, so
+ * its invoiced amount is zero.
  */
 export function computeCharge(
   usage: readonly SiteUsage[],
-  pricing: { siteFeeCents: number; aiMarkupPercent: number; usdToEurRate: number },
+  pricing: { siteFeeCents: number },
 ): Charge {
   const lines = usage
     .filter((site) => site.runs > 0)
     .map((site) => ({
       ...site,
       siteFeeCents: pricing.siteFeeCents,
-      aiFeeCents: Math.round(
-        site.aiCostUsd * (1 + pricing.aiMarkupPercent / 100) * pricing.usdToEurRate * 100,
-      ),
+      aiFeeCents: 0,
     }))
     .sort(
       (a, b) =>
@@ -163,26 +177,11 @@ function formatEuro(cents: number): string {
   return `EUR ${(cents / 100).toFixed(2)}`;
 }
 
-function invoiceLines(
-  charge: Charge,
-  pricing: { aiMarkupPercent: number; usdToEurRate: number },
-): { description: string; amountCents: number }[] {
-  const result: { description: string; amountCents: number }[] = [];
-  for (const line of charge.lines) {
-    result.push({
-      description: `Website "${line.projectName}": monthly fee`,
-      amountCents: line.siteFeeCents,
-    });
-    if (line.aiFeeCents > 0) {
-      result.push({
-        description: `Website "${line.projectName}": AI usage, API cost USD ${line.aiCostUsd.toFixed(
-          2,
-        )} plus ${pricing.aiMarkupPercent}%, at ${pricing.usdToEurRate.toFixed(4)} EUR per USD`,
-        amountCents: line.aiFeeCents,
-      });
-    }
-  }
-  return result;
+function invoiceLines(charge: Charge): { description: string; amountCents: number }[] {
+  return charge.lines.map((line) => ({
+    description: `Website "${line.projectName}": monthly fee`,
+    amountCents: line.siteFeeCents,
+  }));
 }
 
 // --- Usage and rates -----------------------------------------------------------
@@ -212,16 +211,9 @@ export async function siteUsageForBillingUser(
   return rows;
 }
 
-async function resolveUsdToEurRate(
-  settings: BillingSettings,
-  fetchRate: () => Promise<number>,
-): Promise<number> {
-  return settings.fixedUsdToEurRate ?? (await fetchRate());
-}
-
 // --- Who is billed -------------------------------------------------------------
 
-async function isInstanceOwner(userId: string): Promise<boolean> {
+export async function isInstanceOwner(userId: string): Promise<boolean> {
   const [row] = await db
     .select({ instanceRole: user.instanceRole })
     .from(user)
@@ -262,7 +254,7 @@ export async function assertCanCreateBilledProject(creatorUserId: string): Promi
 
 // --- Stripe customer -----------------------------------------------------------
 
-function gatewayFor(settings: BillingSettings): StripeBillingGateway {
+export function gatewayFor(settings: BillingSettings): StripeBillingGateway {
   if (!settings.stripeSecretKey) throw new Error("STRIPE_SECRET_KEY is not configured.");
   return createStripeBillingGateway({
     secretKey: settings.stripeSecretKey,
@@ -279,7 +271,7 @@ export async function hasPaymentMethod(userId: string): Promise<boolean> {
   return Boolean(row?.paymentMethod);
 }
 
-async function ensureStripeCustomer(
+export async function ensureStripeCustomer(
   userId: string,
   gateway: StripeBillingGateway,
 ): Promise<string> {
@@ -345,7 +337,6 @@ export async function createBillingPortalUrl(
 
 export type BillingRunDependencies = {
   gateway?: StripeBillingGateway;
-  fetchUsdToEurRate?: () => Promise<number>;
 };
 
 export type BillingRunResult = {
@@ -366,12 +357,9 @@ async function invoiceBillingUser(
   gateway: StripeBillingGateway,
 ): Promise<InvoiceOutcome> {
   if (await isInstanceOwner(userId)) return "nothing";
-  const pricing = {
+  const charge = computeCharge(await siteUsageForBillingUser(userId, period), {
     siteFeeCents: settings.siteFeeCents,
-    aiMarkupPercent: settings.aiMarkupPercent,
-    usdToEurRate,
-  };
-  const charge = computeCharge(await siteUsageForBillingUser(userId, period), pricing);
+  });
   if (charge.activeSites === 0 || charge.totalCents <= 0) return "nothing";
 
   // Claim the period before anything reaches Stripe. The unique index lets
@@ -397,7 +385,7 @@ async function invoiceBillingUser(
     .returning({ id: billingInvoices.id });
 
   let rowId = claimed[0]?.id;
-  let lines = invoiceLines(charge, pricing);
+  let lines = invoiceLines(charge);
   if (!rowId) {
     const [existing] = await db
       .select()
@@ -409,10 +397,7 @@ async function invoiceBillingUser(
     if (!existing || existing.stripeInvoiceId || existing.status !== "error") return "already";
     rowId = existing.id;
     const storedLines = JSON.parse(existing.lines) as ChargeLine[];
-    lines = invoiceLines(
-      { ...charge, lines: storedLines },
-      { aiMarkupPercent: existing.aiMarkupPercent, usdToEurRate: existing.usdToEurRate },
-    );
+    lines = invoiceLines({ ...charge, lines: storedLines });
   }
 
   try {
@@ -480,10 +465,9 @@ export async function runMonthlyBilling(
   if (billingUsers.length === 0) return result;
 
   const gateway = dependencies.gateway ?? gatewayFor(settings);
-  const usdToEurRate = await resolveUsdToEurRate(
-    settings,
-    dependencies.fetchUsdToEurRate ?? (() => getUsdToEurRate()),
-  );
+  // The invoice holds euro fees only, so it needs no exchange rate. The
+  // column stays for the invoices of the earlier model.
+  const usdToEurRate = 0;
 
   for (const { userId } of billingUsers) {
     if (!userId) continue;
@@ -523,6 +507,11 @@ export async function applyStripeBillingEvent(
       return setInvoiceStatus(event.invoiceId, "payment_failed");
     case "invoice_voided":
       return setInvoiceStatus(event.invoiceId, "void");
+    case "top_up_paid": {
+      // Loaded here because the balance module builds on this one.
+      const { applyTopUpPaid } = await import("./billing-balance.js");
+      return applyTopUpPaid(event);
+    }
     case "ignored":
       return;
   }
@@ -565,30 +554,19 @@ export async function listBillingInvoices(
 
 export type BillingEstimate = Charge & {
   period: string;
-  /** Null when no rate is available right now; euro amounts are then zero. */
+  /** Always null since AI usage left the invoice; kept for the API shape. */
   usdToEurRate: number | null;
 };
 
-/** What the running month would cost so far. An estimate: the rate can move. */
+/** The website fees the running month would be invoiced for so far. */
 export async function estimateBillingPeriod(
   userId: string,
   period: string = billingPeriodOf(new Date()),
-  dependencies: Pick<BillingRunDependencies, "fetchUsdToEurRate"> = {},
 ): Promise<BillingEstimate> {
   const settings = await getBillingSettings();
-  let usdToEurRate: number | null = null;
-  try {
-    usdToEurRate = await resolveUsdToEurRate(
-      settings,
-      dependencies.fetchUsdToEurRate ?? (() => getUsdToEurRate()),
-    );
-  } catch (error) {
-    console.warn("[billing] no exchange rate for the estimate:", error);
-  }
+  const usdToEurRate: number | null = null;
   const charge = computeCharge(await siteUsageForBillingUser(userId, period), {
     siteFeeCents: settings.siteFeeCents,
-    aiMarkupPercent: settings.aiMarkupPercent,
-    usdToEurRate: usdToEurRate ?? 0,
   });
   return { ...charge, period, usdToEurRate };
 }

@@ -23,6 +23,7 @@ import { db } from "../db/index.js";
 import { buildReadOnlyCanUseTool, buildToolGateHooks } from "./agent-permissions.js";
 import { type AppSelection, isUsableAppDir, normalizeAppDir, selectApp } from "./app-detection.js";
 import { billingUserForRun } from "./billing.js";
+import { chargeRun, isBalanceExhausted } from "./billing-balance.js";
 import { createSafeSdkEnv } from "./child-process-env.js";
 import { getInstanceSetting } from "./instance-settings.js";
 import { parseWorkspaceId } from "./member-workspace.js";
@@ -322,6 +323,7 @@ export async function runPreviewAutoconfig(
   if (claimed.length === 0) return "already-tried";
 
   if ((await shouldBlockRun(userId, member.role)).blocked) return "over-budget";
+  if (await isBalanceExhausted(project.billingUserId)) return "over-budget";
 
   const previous: PreviewSettings = {
     devCommand: project.previewDevCommand,
@@ -336,14 +338,16 @@ export async function runPreviewAutoconfig(
   });
 
   if (usage) {
+    const agentRunId = nanoid();
+    const billingUserId = await billingUserForRun(project.billingUserId);
     await db
       .insert(agentRuns)
       .values({
-        id: nanoid(),
+        id: agentRunId,
         projectId,
         conversationId: null,
         userId,
-        billingUserId: await billingUserForRun(project.billingUserId),
+        billingUserId,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         cacheReadTokens: usage.cacheReadTokens,
@@ -352,6 +356,15 @@ export async function runPreviewAutoconfig(
         numTurns: usage.numTurns,
         modelUsageJson: JSON.stringify(usage.modelUsage),
       })
+      .then(() =>
+        chargeRun({
+          agentRunId,
+          projectId,
+          billingUserId,
+          runUserId: userId,
+          costUsd: usage.totalCostUsd,
+        }),
+      )
       .catch((error) => console.warn("[preview-setup] could not record usage:", error));
   }
 

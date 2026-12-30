@@ -502,6 +502,57 @@ export const billingInvoices = pgTable(
   (table) => [uniqueIndex("billing_invoices_user_period_unique").on(table.userId, table.period)],
 );
 
+export const billingLedgerKindValues = ["welcome_credit", "top_up", "usage", "adjustment"] as const;
+export type BillingLedgerKind = (typeof billingLedgerKindValues)[number];
+
+/**
+ * The prepaid AI balance of a billing admin as a ledger: credits are
+ * positive, usage is negative, and the balance is the sum. Amounts are
+ * millionths of a euro, because one AI run often costs less than a cent.
+ * `reference` is unique, so a free credit, a Stripe payment and a run are
+ * each booked exactly once however often their trigger repeats.
+ */
+export const billingLedger = pgTable(
+  "billing_ledger",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().$type<BillingLedgerKind>(),
+    amountMicros: bigint("amount_micros", { mode: "number" }).notNull(),
+    /** The website a credit or run belongs to; kept after the site is deleted. */
+    projectId: text("project_id"),
+    /** Who started the run. The balance belongs to `userId`, the site's admin. */
+    runUserId: text("run_user_id"),
+    costUsd: doublePrecision("cost_usd"),
+    usdToEurRate: doublePrecision("usd_to_eur_rate"),
+    markupPercent: doublePrecision("markup_percent"),
+    reference: text("reference").notNull().unique(),
+    note: text("note"),
+    createdAt: timestampMs("created_at").defaultNow().notNull(),
+  },
+  (table) => [index("billing_ledger_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+/**
+ * Per-admin warning settings and the warning stage that was last mailed, so
+ * every level is announced once per descent and again after a top-up.
+ */
+export const billingBalanceSettings = pgTable("billing_balance_settings", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  /** Comma-separated days of remaining runway that trigger a mail; null uses the defaults. */
+  warnDays: text("warn_days"),
+  warnMinCents: integer("warn_min_cents"),
+  warnStage: integer("warn_stage").notNull().default(0),
+  updatedAt: timestampMs("updated_at")
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
+});
+
 /**
  * Key/value store for operator settings that the first-run wizard and the
  * admin screens change at runtime (API keys, GitHub App, mailer backend).

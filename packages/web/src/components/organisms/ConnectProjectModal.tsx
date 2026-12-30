@@ -863,6 +863,9 @@ export function ConnectProjectModal({ open, onClose, onCreated }: Props) {
             ) : error instanceof ApiError && error.code === BILLING_SETUP_REQUIRED ? (
               <div role="alert" className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
                 <p className="text-sm font-medium text-neutral-900">{t("billing.setupRequired")}</p>
+                <p className="mt-1 text-[12px] leading-snug text-neutral-600">
+                  {t("billing.setupRequiredHint")}
+                </p>
                 <Link
                   to="/billing"
                   className="mt-3 inline-flex h-9 items-center rounded-lg bg-neutral-900 px-4 text-xs font-semibold text-white no-underline transition-colors hover:bg-neutral-800"
