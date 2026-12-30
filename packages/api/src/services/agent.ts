@@ -34,6 +34,7 @@ import { ASTRO_MIGRATION_SYSTEM_PROMPT } from "./astro-migration-skill.js";
 import { createSafeSdkEnv } from "./child-process-env.js";
 import { getInstanceSetting } from "./instance-settings.js";
 import { registerProjectWriter } from "./project-workspace-lifecycle.js";
+import type { PreviewSettingsInput } from "./workspace.js";
 import { getRolePrompt, type RoleName } from "./role-prompts.js";
 
 export { mapSdkMessageToClient } from "./agent-stream-mapper.js";
@@ -69,7 +70,7 @@ export type ProjectAgentParams = {
   authorizationEpoch: number;
   /** From projects.preview_dev_command, lets the diagnostics tools
    *  resolve the exact dev command the user configured. */
-  previewDevCommandOverride?: string | null;
+  previewDevCommandOverride?: PreviewSettingsInput;
   language?: string | null;
   agentSessionId?: string | null;
   onSessionId?: (sessionId: string) => void;

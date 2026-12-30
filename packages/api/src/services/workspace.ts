@@ -6,6 +6,7 @@ import { simpleGit } from "simple-git";
 import { projectSandboxes, projects } from "../db/app-schema.js";
 import { db } from "../db/index.js";
 import { ensureProjectDirectory, ensureProjectGitExclude } from "../lib/project-files.js";
+import { selectApp } from "./app-detection.js";
 import { createSafeChildEnv } from "./child-process-env.js";
 import { dependencyInstallFingerprint } from "./dependency-fingerprint.js";
 import {
@@ -555,7 +556,7 @@ function corepackDescriptor(manager: PackageManagerSelection): string {
   return manager.version ? `${manager.name}@${manager.version}` : manager.name;
 }
 
-function corepackDevCommand(args: string[], label: string): DevCmd {
+function corepackDevCommand(args: string[], label: string): Omit<DevCmd, "appDir"> {
   return {
     command: "env",
     args: [...COREPACK_ENVIRONMENT, "corepack", ...args],
@@ -568,7 +569,7 @@ function packageBinaryCommand(
   binary: string,
   args: string[],
   label: string,
-): DevCmd {
+): Omit<DevCmd, "appDir"> {
   if (manager.name === "pnpm") {
     return corepackDevCommand([corepackDescriptor(manager), "exec", binary, ...args], label);
   }
@@ -705,7 +706,32 @@ export function installDependenciesIfNeeded(
   return installDependenciesWithRunner(repoPath, projectId, expectedBindingGeneration);
 }
 
-type DevCmd = { command: string; args: string[]; label: string };
+type DevCmd = {
+  command: string;
+  args: string[];
+  label: string;
+  /** Repo-relative folder the command runs in; "" is the repository root. */
+  appDir: string;
+};
+
+/**
+ * What a project fixes about its preview. `devCommand` is a complete shell
+ * command an admin wrote; it runs from the repository root and replaces all
+ * detection. `appDir` pins the site folder of a workspace repository. With
+ * neither, Quillra detects both (services/app-detection.ts).
+ */
+export type PreviewSettings = {
+  devCommand?: string | null;
+  appDir?: string | null;
+};
+
+/** Callers may still pass just the command override. */
+export type PreviewSettingsInput = PreviewSettings | string | null | undefined;
+
+export function normalizePreviewSettings(input: PreviewSettingsInput): PreviewSettings {
+  if (input == null) return {};
+  return typeof input === "string" ? { devCommand: input } : input;
+}
 
 function readPkgJson(repoPath: string) {
   return readProjectPackageJson(repoPath);
@@ -714,10 +740,11 @@ function readPkgJson(repoPath: string) {
 export function resolveDevCommand(
   repoPath: string,
   port: number,
-  override: string | null | undefined,
+  settingsInput: PreviewSettingsInput,
 ): DevCmd {
+  const settings = normalizePreviewSettings(settingsInput);
   // 1) Project-level override always wins
-  const interpolated = (override?.trim() ?? "")
+  const interpolated = (settings.devCommand?.trim() ?? "")
     .replace(/\{port\}/g, String(port))
     .replace(/\$PORT/g, String(port));
   if (interpolated) {
@@ -726,53 +753,69 @@ export function resolveDevCommand(
         command: process.env.ComSpec || "cmd.exe",
         args: ["/d", "/s", "/c", interpolated],
         label: "Custom",
+        appDir: "",
       };
     }
-    return { command: "sh", args: ["-c", interpolated], label: "Custom" };
+    return { command: "sh", args: ["-c", interpolated], label: "Custom", appDir: "" };
   }
 
-  // 2) Detect via the central framework registry
-  const pkg = readPkgJson(repoPath);
+  // 2) Find the site: the repository root, or one package of a workspace.
+  //    The package manager is always resolved at the root, where the lockfile
+  //    lives; the command itself runs inside the site folder.
+  const { appDir } = selectApp(repoPath, settings.appDir);
+  const appPath = appDir === "" ? repoPath : path.join(repoPath, appDir);
+  const inApp = (command: Omit<DevCmd, "appDir">): DevCmd => ({
+    ...command,
+    label: appDir === "" ? command.label : `${command.label} in ${appDir}`,
+    appDir,
+  });
+
+  // 3) Detect via the central framework registry
+  const pkg = readPkgJson(appPath);
   const def = detectFromManifest({ packageJson: pkg });
   if (def) {
     const args = def.devCommand.args.map((a) => a.replace(/\{port\}/g, String(port)));
     if (def.devCommand.binary === "npx") {
       const [binary, ...binaryArgs] = args;
       if (binary) {
-        return packageBinaryCommand(resolvePackageManager(repoPath), binary, binaryArgs, def.label);
+        return inApp(
+          packageBinaryCommand(resolvePackageManager(repoPath), binary, binaryArgs, def.label),
+        );
       }
     }
-    return { command: def.devCommand.binary, args, label: def.label };
+    return inApp({ command: def.devCommand.binary, args, label: def.label });
   }
 
-  // 3) Fall back to whatever `dev` script is in package.json
+  // 4) Fall back to whatever `dev` script is in package.json
   const pm = resolvePackageManager(repoPath);
   if (pkg?.scripts?.dev) {
     if (pm.name === "yarn") {
-      return corepackDevCommand([corepackDescriptor(pm), "run", "dev"], "yarn dev");
+      return inApp(corepackDevCommand([corepackDescriptor(pm), "run", "dev"], "yarn dev"));
     }
     if (pm.name === "pnpm") {
-      return corepackDevCommand([corepackDescriptor(pm), "run", "dev"], "pnpm dev");
+      return inApp(corepackDevCommand([corepackDescriptor(pm), "run", "dev"], "pnpm dev"));
     }
     if (pm.version) {
-      return corepackDevCommand([corepackDescriptor(pm), "run", "dev"], "npm run dev");
+      return inApp(corepackDevCommand([corepackDescriptor(pm), "run", "dev"], "npm run dev"));
     }
-    return { command: "npm", args: ["run", "dev"], label: "npm run dev" };
+    return inApp({ command: "npm", args: ["run", "dev"], label: "npm run dev" });
   }
 
-  // 4) Last-resort default
+  // 5) Last-resort default
   if (!pkg) {
-    return {
+    return inApp({
       command: "npx",
       args: ["vite", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
       label: "Static site",
-    };
+    });
   }
-  return packageBinaryCommand(
-    pm,
-    "vite",
-    ["--host", "127.0.0.1", "--port", String(port), "--strictPort"],
-    "Static site",
+  return inApp(
+    packageBinaryCommand(
+      pm,
+      "vite",
+      ["--host", "127.0.0.1", "--port", String(port), "--strictPort"],
+      "Static site",
+    ),
   );
 }
 
@@ -1620,7 +1663,7 @@ export function stopPreview(projectId: string): void {
 async function startDevPreviewNow(
   projectId: string,
   repoPath: string,
-  previewCommandOverride: string | null | undefined,
+  previewCommandOverride: PreviewSettingsInput,
   expectedBindingGeneration?: number,
 ): Promise<{ port: number; label: string }> {
   assertProjectWorkspaceAvailable(projectId);
@@ -1647,10 +1690,18 @@ async function startDevPreviewNow(
   const setupCacheKey =
     install && packageManager ? dependencyInstallFingerprint(repoPath, packageManager) : undefined;
   const additionalAllowedHost = previewBrowserHostname(projectId);
-  const launch = `exec ${shellCommand(dev.command, dev.args)}`;
+  // The start recipe: run inside the site folder and provide the variables
+  // that generated project templates require before they start. PORT and
+  // HOST match the arguments Quillra passes; BASE_PATH is the path the site
+  // is served under, which is the root of its preview host.
+  const launch =
+    dev.appDir === ""
+      ? `exec ${shellCommand(dev.command, dev.args)}`
+      : `cd ${shellQuote(dev.appDir)} && exec ${shellCommand(dev.command, dev.args)}`;
   const command = [
     "export HOST=127.0.0.1",
     `export PORT=${port}`,
+    "export BASE_PATH=/",
     "export NODE_ENV=development",
     "export FORCE_COLOR=0",
     "export BROWSER=none",
@@ -1817,7 +1868,7 @@ async function startDevPreviewNow(
 export function startDevPreview(
   projectId: string,
   repoPath: string,
-  previewCommandOverride: string | null | undefined,
+  previewCommandOverride: PreviewSettingsInput,
   expectedBindingGeneration?: number,
 ): Promise<PreviewStartResult> {
   assertProjectWorkspaceAvailable(projectId);

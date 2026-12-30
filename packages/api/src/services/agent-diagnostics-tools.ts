@@ -20,10 +20,12 @@ import { detectFramework } from "./framework.js";
 import { getPreviewStatus, setPreviewStatus } from "./preview-status.js";
 import { previewUpstreamUrl } from "./preview-upstream.js";
 import {
+  type PreviewSettingsInput,
   getPackageManager,
   getPreviewLogs,
   getPreviewProcessInfo,
   getPreviewUrl,
+  normalizePreviewSettings,
   reserveAvailablePreviewPort,
   resolveDevCommand,
   startDevPreview,
@@ -35,7 +37,7 @@ type Params = {
   githubBindingGeneration: number;
   repoPath: string;
   /** Mirrored from the projects.preview_dev_command column. */
-  previewDevCommandOverride: string | null | undefined;
+  previewDevCommandOverride: PreviewSettingsInput;
 };
 
 /** Small upstream-probe with a tight timeout so an unresponsive dev
@@ -95,7 +97,10 @@ async function buildStatusSnapshot(params: Params): Promise<StatusSnapshot> {
   const status = getPreviewStatus(params.projectId);
   const child = getPreviewProcessInfo(params.projectId);
   const probe = await probeUpstream(params.projectId, port);
-  const fw = detectFramework(params.repoPath);
+  const fw = detectFramework(
+    params.repoPath,
+    normalizePreviewSettings(params.previewDevCommandOverride).appDir,
+  );
   const dev = resolveDevCommand(params.repoPath, port, params.previewDevCommandOverride) ?? null;
   const logs = getPreviewLogs(params.projectId);
   const recentErrors = logs

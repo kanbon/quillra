@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { z } from "zod";
 import { db } from "../../db/index.js";
 import { projectMembers, projects } from "../../db/schema.js";
+import { normalizeAppDir } from "../../services/app-detection.js";
 import {
   assertCanCreateBilledProject,
   BillingSetupRequiredError,
@@ -283,6 +284,8 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
       githubConnectionRequired: !p.githubInstallationId || !p.githubRepositoryId,
       defaultBranch: p.defaultBranch,
       previewDevCommand: p.previewDevCommand,
+      appDir: p.appDir,
+      previewConfigSource: p.previewConfigSource,
       logoUrl: p.logoUrl,
       brandDisplayName: p.brandDisplayName,
       brandAccentColor: p.brandAccentColor,
@@ -306,6 +309,7 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
       .object({
         name: z.string().min(1).max(200).optional(),
         previewDevCommand: z.string().max(2000).nullable().optional(),
+        appDir: z.string().max(300).nullable().optional(),
         // Accepts either a real https URL or a data: URL (from the logo upload endpoint)
         logoUrl: z
           .string()
@@ -331,6 +335,9 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
     const patch: {
       name?: string;
       previewDevCommand?: string | null;
+      appDir?: string | null;
+      previewConfigSource?: null;
+      previewAutoconfigKey?: null;
       logoUrl?: string | null;
       brandDisplayName?: string | null;
       brandAccentColor?: string | null;
@@ -339,7 +346,20 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
     } = { updatedAt: new Date() };
     if (parsed.data.name !== undefined) patch.name = parsed.data.name;
     if (parsed.data.previewDevCommand !== undefined)
-      patch.previewDevCommand = parsed.data.previewDevCommand;
+      patch.previewDevCommand = parsed.data.previewDevCommand?.trim() || null;
+    if (parsed.data.appDir !== undefined) {
+      const appDir = normalizeAppDir(parsed.data.appDir);
+      if (appDir !== "" && (/(^|\/)\.\.?(\/|$)/.test(appDir) || appDir.startsWith("/"))) {
+        return c.json({ error: "The site folder must be a folder inside the repository." }, 400);
+      }
+      patch.appDir = appDir || null;
+    }
+    if (parsed.data.previewDevCommand !== undefined || parsed.data.appDir !== undefined) {
+      // An admin's own values are theirs: no longer marked as automatic, and
+      // the automatic setup may run again for values that are cleared.
+      patch.previewConfigSource = null;
+      patch.previewAutoconfigKey = null;
+    }
     if (parsed.data.logoUrl !== undefined) patch.logoUrl = parsed.data.logoUrl;
     if (parsed.data.brandDisplayName !== undefined)
       patch.brandDisplayName = parsed.data.brandDisplayName?.trim() || null;

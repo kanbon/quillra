@@ -64,6 +64,22 @@ export const projects = pgTable("projects", {
   defaultBranch: text("default_branch").notNull().default("main"),
   /** Shell command for dev preview; use `{port}` or `$PORT`. Empty = auto-detect from package.json */
   previewDevCommand: text("preview_dev_command"),
+  /**
+   * Repo-relative folder of the site inside a workspace repository, for
+   * example "artifacts/site". NULL lets Quillra detect it on every start.
+   */
+  appDir: text("app_dir"),
+  /**
+   * "agent" when the preview command or site folder was written by the
+   * automatic setup after a failed start, so the settings screen can say so.
+   * NULL for values an admin entered and for pure detection.
+   */
+  previewConfigSource: text("preview_config_source").$type<"agent">(),
+  /**
+   * The repository state (binding generation and commit) for which the
+   * automatic setup already ran. It runs at most once per state.
+   */
+  previewAutoconfigKey: text("preview_autoconfig_key"),
   /** Optional URL of a logo shown on the branded client login page */
   logoUrl: text("logo_url"),
   /**
