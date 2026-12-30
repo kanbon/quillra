@@ -41,8 +41,22 @@ async function getBackend(): Promise<Backend> {
   return "none";
 }
 
+/**
+ * A bare address gets a display name, so inboxes show "Quillra" (or the
+ * instance's own name) as the sender and not the part before the @.
+ */
+export function withSenderName(from: string, name: string): string {
+  const address = from.trim();
+  if (address.includes("<") || !/^[^\s@<>]+@[^\s@<>]+$/.test(address)) return address;
+  const safeName = name.replace(/[\r\n"<>\\]/g, "").trim() || "Quillra";
+  return `"${safeName}" <${address}>`;
+}
+
 async function getFrom(): Promise<string> {
-  return (await getInstanceSetting("EMAIL_FROM")) || "Quillra <noreply@localhost>";
+  const configured = (await getInstanceSetting("EMAIL_FROM"))?.trim();
+  if (!configured) return "Quillra <noreply@localhost>";
+  const name = (await getInstanceSetting("INSTANCE_NAME"))?.trim() || "Quillra";
+  return withSenderName(configured, name);
 }
 
 function asArray(to: string | string[]): string[] {

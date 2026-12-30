@@ -74,3 +74,18 @@ describe("transactional email envelope", () => {
     });
   });
 });
+
+describe("sender name", () => {
+  it("adds a display name to a bare address and keeps a configured one", async () => {
+    const { withSenderName } = await import("./mailer.js");
+
+    expect(withSenderName("hi@quillra.com", "Quillra")).toBe('"Quillra" <hi@quillra.com>');
+    expect(withSenderName("  hi@quillra.com ", 'Studio "North"\n')).toBe(
+      '"Studio North" <hi@quillra.com>',
+    );
+    expect(withSenderName("hi@quillra.com", "  ")).toBe('"Quillra" <hi@quillra.com>');
+    expect(withSenderName("Example CMS <mail@example.test>", "Quillra")).toBe(
+      "Example CMS <mail@example.test>",
+    );
+  });
+});
