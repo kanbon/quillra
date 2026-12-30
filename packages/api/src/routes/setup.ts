@@ -36,22 +36,22 @@ import {
   githubManifestFlowStore,
 } from "../lib/github-manifest-flow.js";
 import {
-  SERVER_ACCESS_COOKIE,
   issueServerAccessSession,
   logServerAccessInstructions,
+  SERVER_ACCESS_COOKIE,
   verifyServerAccessSession,
   verifyServerAccessToken,
 } from "../lib/server-access.js";
 import {
-  E2bConfigurationError,
   configureE2b,
+  E2bConfigurationError,
   invalidE2bConfigurationVerification,
 } from "../services/e2b-configuration.js";
 import { exchangeManifestCode, isGithubAppConfigured } from "../services/github-app.js";
 import {
+  getSetupStatus,
   SETTABLE_KEYS,
   type SettableKey,
-  getSetupStatus,
   setInstanceSettingsAtomically,
 } from "../services/instance-settings.js";
 import { resetMailer } from "../services/mailer.js";

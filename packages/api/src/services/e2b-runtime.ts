@@ -13,15 +13,15 @@ import {
 } from "./e2b-adapter.js";
 import { type E2BNodeRuntimePlan, resolveProjectE2BNodeRuntime } from "./e2b-node-runtime.js";
 import {
-  E2BTrustedEnvironmentError,
+  assertE2BPreviewTargetPort,
   E2B_PREVIEW_RELAY_PORT,
   E2B_PROJECT_HOME,
-  assertE2BPreviewTargetPort,
+  E2BTrustedEnvironmentError,
 } from "./e2b-preview-relay.js";
 import {
-  type E2BSyncLimits,
   E2B_PREVIEW_ROOT,
   E2B_WORKSPACE_ROOT,
+  type E2BSyncLimits,
   syncE2BWorkspaceToLocal,
   syncLocalWorkspaceToE2B,
 } from "./e2b-workspace-sync.js";
@@ -1379,10 +1379,7 @@ export class E2BRuntime {
   }
 
   /** Used only while CredentialGate holds its exclusive rotation barrier. */
-  async destroyAllWithApiKey(options: {
-    apiKey?: string;
-    signal?: AbortSignal;
-  }): Promise<void> {
+  async destroyAllWithApiKey(options: { apiKey?: string; signal?: AbortSignal }): Promise<void> {
     this.sandboxHandles.clear();
     const records = await this.store.list();
     if (records.length === 0) return;

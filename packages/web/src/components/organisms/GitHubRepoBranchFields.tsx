@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useId, useMemo } from "react";
 import { useGitHubRepositories } from "@/hooks/useGitHubRepositories";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
@@ -8,8 +10,6 @@ import {
   parseRepoFullName,
   selectLikeInputClassName,
 } from "@/lib/github";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useMemo } from "react";
 
 type BranchPayload = { branches: string[]; defaultBranch: string };
 

@@ -7,11 +7,11 @@ import sharp from "sharp";
 import { db } from "../../db/index.js";
 import { projects } from "../../db/schema.js";
 import {
-  ProjectFilePathError,
   assertProjectDirectory,
   deleteProjectFile,
   ensureProjectDirectory,
   ensureProjectGitExclude,
+  ProjectFilePathError,
   readProjectFile,
   writeProjectFile,
 } from "../../lib/project-files.js";
@@ -23,8 +23,8 @@ import {
   PROJECT_UPLOAD_BODY_MAX_BYTES,
   PROJECT_UPLOAD_MAX_AGGREGATE_BYTES,
   PROJECT_UPLOAD_MAX_CONTENT_FILE_BYTES,
-  PROJECT_UPLOAD_MAX_FILES,
   PROJECT_UPLOAD_MAX_FILE_BYTES,
+  PROJECT_UPLOAD_MAX_FILES,
   PROJECT_UPLOAD_MAX_OUTPUT_AGGREGATE_BYTES,
   PROJECT_UPLOAD_MAX_OUTPUT_FILE_BYTES,
 } from "../../lib/request-limits.js";
@@ -32,8 +32,8 @@ import { detectFramework } from "../../services/framework.js";
 import { processUploadToWebP } from "../../services/image.js";
 import { memberWorkspaceId } from "../../services/member-workspace.js";
 import { ProjectGithubBindingChangedError } from "../../services/project-github-token.js";
-import { QUILLRA_TEMP_DIR, ensureRepoCloned, runInProjectLock } from "../../services/workspace.js";
-import { type Variables, memberForProject, requireUser } from "./shared.js";
+import { ensureRepoCloned, QUILLRA_TEMP_DIR, runInProjectLock } from "../../services/workspace.js";
+import { memberForProject, requireUser, type Variables } from "./shared.js";
 
 export {
   PROJECT_IMAGE_MAX_INPUT_PIXELS,
@@ -43,8 +43,8 @@ export {
   PROJECT_UPLOAD_BODY_MAX_BYTES,
   PROJECT_UPLOAD_MAX_AGGREGATE_BYTES,
   PROJECT_UPLOAD_MAX_CONTENT_FILE_BYTES,
-  PROJECT_UPLOAD_MAX_FILES,
   PROJECT_UPLOAD_MAX_FILE_BYTES,
+  PROJECT_UPLOAD_MAX_FILES,
   PROJECT_UPLOAD_MAX_OUTPUT_AGGREGATE_BYTES,
   PROJECT_UPLOAD_MAX_OUTPUT_FILE_BYTES,
 };
@@ -431,7 +431,7 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     if ("error" in r) return r.error;
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
-    if (!m || m.role !== "admin") return c.json({ error: "Forbidden" }, 403);
+    if (m?.role !== "admin") return c.json({ error: "Forbidden" }, 403);
 
     const body = await c.req.parseBody();
     const file = body.file;
@@ -477,7 +477,7 @@ export const filesRouter = new Hono<{ Variables: Variables }>()
     if ("error" in r) return r.error;
     const projectId = c.req.param("id");
     const m = await memberForProject(r.user.id, projectId);
-    if (!m || m.role !== "admin") return c.json({ error: "Forbidden" }, 403);
+    if (m?.role !== "admin") return c.json({ error: "Forbidden" }, 403);
     await db
       .update(projects)
       .set({ logoUrl: null, updatedAt: new Date() })

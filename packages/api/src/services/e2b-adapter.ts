@@ -2,8 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { CommandExitError, FileType, Sandbox, SandboxNotFoundError, type SandboxOpts } from "e2b";
 import {
-  E2BTrustedEnvironmentError,
-  type E2BTrustedEnvironmentStage,
+  assertE2BPreviewTargetPort,
   E2B_ENVD_PORT,
   E2B_PREVIEW_RELAY_PORT,
   E2B_PREVIEW_RELAY_SOURCE,
@@ -15,7 +14,8 @@ import {
   E2B_RELAY_RUNTIME_ROOT,
   E2B_RELAY_STAGING_ROOT,
   E2B_RELAY_USER,
-  assertE2BPreviewTargetPort,
+  E2BTrustedEnvironmentError,
+  type E2BTrustedEnvironmentStage,
 } from "./e2b-preview-relay.js";
 
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -255,7 +255,7 @@ function normalizeCommandFailure(error: unknown): E2BCommandResult | null {
 }
 
 function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\"'\"'`)}'`;
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
 function validateProjectPathPrefix(value: string | undefined): string | undefined {

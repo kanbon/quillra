@@ -10,12 +10,12 @@
  * mailer isn't configured.
  */
 
+import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/atoms/Input";
 import { Modal } from "@/components/atoms/Modal";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useEffect, useMemo, useState } from "react";
 
 type Role = "client" | "editor" | "admin";
 

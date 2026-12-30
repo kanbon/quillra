@@ -9,9 +9,9 @@ import {
 import WebSocket from "ws";
 import { type E2BProcess, type E2BSandboxHandle, E2BSdkAdapter } from "./e2b-adapter.js";
 import {
-  E2BTrustedEnvironmentError,
   E2B_PREVIEW_RELAY_PORT,
   E2B_PROJECT_HOME,
+  E2BTrustedEnvironmentError,
 } from "./e2b-preview-relay.js";
 
 const PROBE_OUTPUT = "quillra-e2b-ok";
@@ -50,7 +50,7 @@ const REQUIRED_RUNTIME_TOOLS = [
 const REQUIRED_PROJECT_TOOLS = ["node", "npm", "git"] as const;
 
 function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\"'\"'`)}'`;
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
 const PREREQUISITE_PROBE_SCRIPT = [

@@ -1,10 +1,10 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { Spinner } from "@/components/atoms/Spinner";
 import { RequireAuth } from "@/components/templates/RequireAuth";
 import { SetupGate } from "@/components/templates/SetupGate";
 import { I18nProvider } from "@/i18n/i18n";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Suspense, lazy } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 
 const AcceptInvitePage = lazy(() =>
   import("@/pages/AcceptInvite").then((module) => ({ default: module.AcceptInvitePage })),

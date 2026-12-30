@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { user } from "../../db/auth-schema.js";
 import { db } from "../../db/index.js";
 import { agentRuns, chatEvents, conversations, messages } from "../../db/schema.js";
-import { type Variables, memberForProject, requireUser } from "./shared.js";
+import { memberForProject, requireUser, type Variables } from "./shared.js";
 
 function parseEventPayload(payload: string | null): Record<string, unknown> | null {
   if (!payload) return null;

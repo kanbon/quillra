@@ -287,7 +287,7 @@ async function readBoundedRegularFile(
 }
 
 function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\"'\"'`)}'`;
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
 function bootstrapCommand(request: E2BNodeRuntimeRequest, runtimeId: string): string {

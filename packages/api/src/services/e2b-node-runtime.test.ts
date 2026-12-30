@@ -3,12 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  createE2BNodeRuntimePlan,
   DEFAULT_E2B_NODE_VERSION,
   E2B_COREPACK_VERSION,
-  SECONDARY_E2B_NODE_VERSION,
-  createE2BNodeRuntimePlan,
   resolveE2BNodeRuntimeRequest,
   resolveProjectE2BNodeRuntime,
+  SECONDARY_E2B_NODE_VERSION,
 } from "./e2b-node-runtime.js";
 
 const temporaryRoots: string[] = [];

@@ -12,8 +12,8 @@
  * sync.ts. Errors surface as a plain string the modal renders inline.
  */
 
-import { apiJson } from "@/lib/api";
 import { useCallback, useEffect, useState } from "react";
+import { apiJson } from "@/lib/api";
 
 type LocalFileChange = {
   path: string;

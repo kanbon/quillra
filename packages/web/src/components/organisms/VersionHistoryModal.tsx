@@ -4,12 +4,12 @@
  * time, short SHA, and whether the commit has been pushed to origin yet.
  */
 
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { Modal } from "@/components/atoms/Modal";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
 
 type Commit = {
   sha: string;

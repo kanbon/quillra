@@ -31,9 +31,9 @@
  *   already moved the cursor away.
  */
 
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n/i18n";
 import { cn } from "@/lib/cn";
-import { useCallback, useEffect, useRef, useState } from "react";
 
 type Props = {
   text: string;

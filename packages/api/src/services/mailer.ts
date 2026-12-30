@@ -31,8 +31,7 @@ export type MailMessage = {
 };
 
 export type SendResult =
-  | { sent: true; backend: string; id?: string }
-  | { sent: false; backend: string; reason: string };
+  { sent: true; backend: string; id?: string } | { sent: false; backend: string; reason: string };
 
 type Backend = "none" | "resend" | "smtp";
 

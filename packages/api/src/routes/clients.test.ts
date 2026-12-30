@@ -55,9 +55,7 @@ beforeEach(async () => {
   process.env.QUILLRA_ENCRYPTION_KEY = "a".repeat(64);
   process.env.EMAIL_PROVIDER = "none";
   process.env.NODE_ENV = "test";
-  // biome-ignore lint/performance/noDelete: tests opt into mail delivery explicitly
   delete process.env.RESEND_API_KEY;
-  // biome-ignore lint/performance/noDelete: tests verify the controlled local fallback
   delete process.env.BETTER_AUTH_URL;
 });
 

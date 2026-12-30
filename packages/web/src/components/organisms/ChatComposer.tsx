@@ -1,7 +1,7 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Textarea } from "@/components/atoms/Textarea";
 import { useT } from "@/i18n/i18n";
 import type { Attachment } from "@/lib/chat-store";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 const CONTENT_EXTS = new Set([
   "txt",

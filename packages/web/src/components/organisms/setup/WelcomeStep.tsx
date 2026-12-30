@@ -123,4 +123,5 @@ export function WelcomeStep({ onNext }: { onNext: () => void }) {
     </div>
   );
 }
+
 import { useT } from "@/i18n/i18n";

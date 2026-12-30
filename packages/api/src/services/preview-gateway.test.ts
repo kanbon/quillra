@@ -1,8 +1,8 @@
 import {
-  type IncomingHttpHeaders,
-  type Server,
   createServer,
   request as httpRequest,
+  type IncomingHttpHeaders,
+  type Server,
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve, upgradeWebSocket } from "@hono/node-server";
@@ -16,13 +16,13 @@ import {
   revokePreviewCapability,
 } from "./preview-capability.js";
 import {
+  createPreviewGateway,
   PREVIEW_WEBSOCKET_MAX_PAYLOAD_BYTES,
   type PreviewGatewayEnv,
-  createPreviewGateway,
 } from "./preview-gateway.js";
 import {
-  PREVIEW_ACCESS_QUERY,
   getPreviewOriginConfig,
+  PREVIEW_ACCESS_QUERY,
   previewHostAuthorityForProject,
   previewHostnameForProject,
 } from "./preview-origin.js";

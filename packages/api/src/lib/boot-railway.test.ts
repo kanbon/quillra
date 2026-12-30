@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RAILWAY_DATA_MOUNT_PATH, configureRailwayRuntime } from "./boot-railway.js";
+import { configureRailwayRuntime, RAILWAY_DATA_MOUNT_PATH } from "./boot-railway.js";
 
 const railwayBase = {
   RAILWAY_DEPLOYMENT_ID: "deployment-1",

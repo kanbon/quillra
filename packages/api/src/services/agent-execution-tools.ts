@@ -100,11 +100,7 @@ export async function promoteAgentAttachment(
   }
 }
 
-function commandResultText(result: {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-}): string {
+function commandResultText(result: { exitCode: number; stdout: string; stderr: string }): string {
   const chunks: string[] = [];
   if (result.stdout) chunks.push(result.stdout.replace(/\s+$/, ""));
   if (result.stderr) chunks.push(result.stderr.replace(/\s+$/, ""));

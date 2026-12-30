@@ -10,8 +10,8 @@
  * to hammer the API for a tab nobody is looking at.
  */
 
-import { apiJson } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
+import { apiJson } from "@/lib/api";
 
 export type PresenceUser = {
   userId: string;

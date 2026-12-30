@@ -142,7 +142,10 @@ export function EditorSyncModal({ controller }: { controller: SyncController }) 
 export function EditorSyncToast({
   toast,
   error = false,
-}: { toast: string | null; error?: boolean }) {
+}: {
+  toast: string | null;
+  error?: boolean;
+}) {
   if (!toast) return null;
   return (
     <div className="pointer-events-none fixed right-4 top-16 z-50">

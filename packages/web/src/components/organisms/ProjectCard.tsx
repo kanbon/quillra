@@ -1,5 +1,5 @@
-import { useT } from "@/i18n/i18n";
 import { Link } from "react-router-dom";
+import { useT } from "@/i18n/i18n";
 
 type Props = {
   id: string;

@@ -1,9 +1,9 @@
+import { type FormEvent, useState } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/atoms/Button";
 import { Input } from "@/components/atoms/Input";
 import { LogoMark } from "@/components/atoms/LogoMark";
 import { useT } from "@/i18n/i18n";
-import { type FormEvent, useState } from "react";
-import { Link } from "react-router-dom";
 
 type Props =
   | {

@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
-  type PreviewOriginConfig,
   isPreviewHostForProject,
   normalizePreviewHostAuthority,
+  type PreviewOriginConfig,
 } from "./preview-origin.js";
 import { getActiveProjectByPort, getProjectByPort } from "./preview-status.js";
 
@@ -139,8 +139,7 @@ export function issuePreviewCapability(
 }
 
 export type PreviewCapabilityResult =
-  | { ok: true; projectId: string; port: number; expiresAt: number }
-  | { ok: false };
+  { ok: true; projectId: string; port: number; expiresAt: number } | { ok: false };
 
 export type PreviewHandoffExchangeResult =
   | {

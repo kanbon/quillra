@@ -6,12 +6,7 @@
 import type { Language } from "@/i18n/dictionaries";
 
 export type BillingInvoiceStatus =
-  | "pending"
-  | "open"
-  | "paid"
-  | "payment_failed"
-  | "void"
-  | "error";
+  "pending" | "open" | "paid" | "payment_failed" | "void" | "error";
 
 export type BillingInvoice = {
   id: string;

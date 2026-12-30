@@ -40,7 +40,7 @@ async function requireProjectAdmin(userId: string, projectId: string) {
     .from(projectMembers)
     .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)))
     .limit(1);
-  if (!m || m.role !== "admin") return null;
+  if (m?.role !== "admin") return null;
   return m;
 }
 

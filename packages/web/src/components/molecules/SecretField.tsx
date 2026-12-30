@@ -17,9 +17,9 @@
  *    unless they explicitly override.
  */
 
+import { type ReactNode, useState } from "react";
 import { useT } from "@/i18n/i18n";
 import { cn } from "@/lib/cn";
-import { type ReactNode, useState } from "react";
 
 export type SecretStatus = {
   set: boolean;

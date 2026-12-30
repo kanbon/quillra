@@ -83,7 +83,6 @@ describe("crypto", () => {
     });
 
     it("falls back to BETTER_AUTH_SECRET when QUILLRA_ENCRYPTION_KEY is unset", () => {
-      // biome-ignore lint/performance/noDelete: unsetting the env var is what we want to test
       delete process.env.QUILLRA_ENCRYPTION_KEY;
       process.env.BETTER_AUTH_SECRET = "a-session-secret-long-enough-to-key";
       resetCryptoCache();
@@ -92,9 +91,7 @@ describe("crypto", () => {
     });
 
     it("throws when neither key source is set", () => {
-      // biome-ignore lint/performance/noDelete: unsetting the env var is what we want to test
       delete process.env.QUILLRA_ENCRYPTION_KEY;
-      // biome-ignore lint/performance/noDelete: unsetting the env var is what we want to test
       delete process.env.BETTER_AUTH_SECRET;
       resetCryptoCache();
       expect(() => encryptSecret("x")).toThrow(/QUILLRA_ENCRYPTION_KEY|BETTER_AUTH_SECRET/);

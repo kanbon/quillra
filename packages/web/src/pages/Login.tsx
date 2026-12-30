@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/atoms/Button";
 import { Heading } from "@/components/atoms/Heading";
 import { Input } from "@/components/atoms/Input";
@@ -5,8 +7,6 @@ import { LogoMark } from "@/components/atoms/LogoMark";
 import { useTeamLoginCode } from "@/hooks/useTeamLoginCode";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
-import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
 
 /** Passwordless owner and team-member sign-in. */
 export function LoginPage() {

@@ -9,8 +9,8 @@ import {
   revokePreviewCapability,
 } from "../dist/services/preview-capability.js";
 import {
-  PREVIEW_WEBSOCKET_MAX_PAYLOAD_BYTES,
   createPreviewGateway,
+  PREVIEW_WEBSOCKET_MAX_PAYLOAD_BYTES,
 } from "../dist/services/preview-gateway.js";
 import {
   buildHostPreviewUrl,

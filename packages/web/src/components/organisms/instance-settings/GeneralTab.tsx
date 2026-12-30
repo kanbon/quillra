@@ -4,12 +4,12 @@
  * post-install rotation: one Save button, dirty tracking, loading state.
  */
 
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/atoms/Button";
 import { Input } from "@/components/atoms/Input";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import type { StatusResponse } from "./types";
 
 type OrgForm = {

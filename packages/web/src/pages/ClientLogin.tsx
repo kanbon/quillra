@@ -12,12 +12,12 @@
  * On success the user is redirected to /p/{projectId} with their session.
  */
 
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { accessibleTextColor, normalizeHexColor } from "@/lib/brand";
 import { cn } from "@/lib/cn";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 type Branding = {
   id: string;

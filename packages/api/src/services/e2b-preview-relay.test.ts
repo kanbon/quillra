@@ -3,13 +3,13 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import {
   Agent,
-  type IncomingHttpHeaders,
-  type Server,
   createServer,
   request as httpRequest,
+  type IncomingHttpHeaders,
+  type Server,
 } from "node:http";
-import { connect } from "node:net";
 import type { Socket } from "node:net";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -262,7 +262,7 @@ function expectTrustedForwarding(headers: IncomingHttpHeaders): void {
   expect(Object.keys(headers).filter((name) => name.startsWith(RELAY_HEADER_PREFIX))).toEqual([]);
 }
 
-describe.sequential("E2B preview relay", () => {
+describe("E2B preview relay", () => {
   beforeAll(async () => {
     try {
       fixtureDirectory = await mkdtemp(path.join(tmpdir(), "quillra-e2b-relay-"));

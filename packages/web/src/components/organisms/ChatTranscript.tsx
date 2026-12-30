@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { Spinner } from "@/components/atoms/Spinner";
 import { AskCard } from "@/components/molecules/AskCard";
 import { ChatBubble } from "@/components/molecules/ChatBubble";
@@ -6,7 +7,6 @@ import { CopyMessageButton } from "@/components/molecules/CopyMessageButton";
 import { ToolEventRow } from "@/components/molecules/ToolEventRow";
 import type { ChatLine } from "@/hooks/useProjectChat";
 import { useT } from "@/i18n/i18n";
-import { useEffect, useRef, useState } from "react";
 
 type Props = {
   lines: ChatLine[];
@@ -34,7 +34,11 @@ function ThinkingCard({
   text,
   durationMs,
   streaming,
-}: { text: string; durationMs?: number; streaming?: boolean }) {
+}: {
+  text: string;
+  durationMs?: number;
+  streaming?: boolean;
+}) {
   const { t } = useT();
   const [elapsed, setElapsed] = useState(0);
   const startRef = useRef(Date.now());

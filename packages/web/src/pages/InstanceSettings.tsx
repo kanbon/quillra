@@ -10,6 +10,8 @@
  * non-owner could not mutate anything.
  */
 
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Heading } from "@/components/atoms/Heading";
 import { LogoMark } from "@/components/atoms/LogoMark";
 import { type TabItem, Tabs } from "@/components/molecules/Tabs";
@@ -21,12 +23,10 @@ import { GroupsTab } from "@/components/organisms/instance-settings/GroupsTab";
 import { IntegrationsTab } from "@/components/organisms/instance-settings/IntegrationsTab";
 import { PermissionsTab } from "@/components/organisms/instance-settings/PermissionsTab";
 import { TeamTab } from "@/components/organisms/instance-settings/TeamTab";
-import { UsageTab } from "@/components/organisms/instance-settings/UsageTab";
 import type { StatusResponse } from "@/components/organisms/instance-settings/types";
+import { UsageTab } from "@/components/organisms/instance-settings/UsageTab";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
-import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 type TabId =
   | "general"

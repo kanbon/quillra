@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  FRAMEWORK_REGISTRY,
   detectFromManifest,
+  FRAMEWORK_REGISTRY,
   getFrameworkById,
   publicFrameworkList,
 } from "./framework-registry.js";

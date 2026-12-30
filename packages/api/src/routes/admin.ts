@@ -11,8 +11,8 @@ import type { SessionUser } from "../lib/auth.js";
 import { emailEquals, normalizeEmail } from "../lib/email.js";
 import { getInstanceBrand } from "../services/branding.js";
 import {
-  E2bConfigurationError,
   configureE2b,
+  E2bConfigurationError,
   getE2bConfigurationStatus,
   invalidE2bConfigurationVerification,
   resetE2b,
@@ -38,9 +38,9 @@ import { revokePreviewCapability } from "../services/preview-capability.js";
 import { beginProjectWriterAuthorizationChange } from "../services/project-workspace-lifecycle.js";
 import { reconcileMonthlyReports } from "../services/report-scheduler.js";
 import {
+  listRolePrompts,
   ROLE_NAMES,
   type RoleName,
-  listRolePrompts,
   resetRolePrompt,
   setRolePrompt,
 } from "../services/role-prompts.js";
@@ -88,7 +88,7 @@ async function requireOwner(c: {
     return { error: c.json({ error: "Owner access required" }, 403) };
   }
   const [row] = await db.select().from(user).where(eq(user.id, u.id)).limit(1);
-  if (!row || row.instanceRole !== "owner") {
+  if (row?.instanceRole !== "owner") {
     return { error: c.json({ error: "Owner access required" }, 403) };
   }
   return { user: u };

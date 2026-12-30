@@ -9,6 +9,8 @@
  * server falls back to its default (or to the ECB rate).
  */
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/atoms/Button";
 import { Input } from "@/components/atoms/Input";
 import { Spinner } from "@/components/atoms/Spinner";
@@ -26,9 +28,7 @@ import {
   formatEurCents,
   formatPercent,
 } from "@/lib/billing";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { type StatusResponse, getStatus } from "./types";
+import { getStatus, type StatusResponse } from "./types";
 
 type Props = {
   status: StatusResponse | null;

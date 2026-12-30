@@ -16,9 +16,9 @@
  * glows and a pulsing presence dot on the logo tile.
  */
 
+import { useState } from "react";
 import { useT } from "@/i18n/i18n";
 import { cn } from "@/lib/cn";
-import { useState } from "react";
 
 type Props = {
   /** Called when the user clicks "Cancel migration". Handler is

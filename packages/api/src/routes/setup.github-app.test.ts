@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GITHUB_MANIFEST_FLOW_TTL_MS } from "../lib/github-manifest-flow.js";
-import { githubAppManifestName } from "../lib/github-manifest-flow.js";
+import { GITHUB_MANIFEST_FLOW_TTL_MS, githubAppManifestName } from "../lib/github-manifest-flow.js";
 import { sqlGet, useFreshDatabase } from "../test-support/database.js";
 
 const CONTROLLED_ENV_KEYS = [

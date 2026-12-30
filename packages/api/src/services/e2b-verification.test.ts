@@ -51,7 +51,7 @@ vi.mock("ws", () => {
   return { default: TestWebSocket };
 });
 
-import { E2BTrustedEnvironmentError, E2B_PREVIEW_RELAY_PORT } from "./e2b-preview-relay.js";
+import { E2B_PREVIEW_RELAY_PORT, E2BTrustedEnvironmentError } from "./e2b-preview-relay.js";
 import { E2bVerificationError, verifyE2bConfiguration } from "./e2b-verification.js";
 
 const PUBLIC_HOST = "verification.quillra.invalid";

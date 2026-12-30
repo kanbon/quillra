@@ -14,10 +14,10 @@
  * verbatim, no behaviour change.
  */
 
-import { apiJson } from "@/lib/api";
-import { ASTRO_MIGRATION_KICKOFF_PROMPT } from "@/lib/migration-prompts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
+import { apiJson } from "@/lib/api";
+import { ASTRO_MIGRATION_KICKOFF_PROMPT } from "@/lib/migration-prompts";
 
 type ProjectLike =
   | {

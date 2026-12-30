@@ -12,14 +12,14 @@
  * markup were moved verbatim, no behaviour change.
  */
 
+import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { ChatComposer, type ChatComposerHandle } from "@/components/organisms/ChatComposer";
 import { ChatTranscript } from "@/components/organisms/ChatTranscript";
 import { signOutUnified } from "@/hooks/useCurrentUser";
 import { useProjectBrand } from "@/hooks/useProjectBrand";
 import { useT } from "@/i18n/i18n";
 import { pickAskOther } from "@/lib/chat-store";
-import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
 
 type ConvAuthor = { id: string; name: string; email: string; image: string | null };
 type Conversation = {

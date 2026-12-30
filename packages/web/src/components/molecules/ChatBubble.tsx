@@ -1,7 +1,7 @@
-import { cn } from "@/lib/cn";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import { cn } from "@/lib/cn";
 
 type Props = {
   speaker: "user" | "assistant";

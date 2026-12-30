@@ -6,6 +6,9 @@
  * their own hooks under components/organisms/editor/.
  */
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams } from "react-router-dom";
 import type { ChatComposerHandle } from "@/components/organisms/ChatComposer";
 import { EditorChatPanel } from "@/components/organisms/editor/EditorChatPanel";
 import { EditorChrome } from "@/components/organisms/editor/EditorChrome";
@@ -22,9 +25,6 @@ import { isTeamSide, useCurrentUser } from "@/hooks/useCurrentUser";
 import { useProjectChat } from "@/hooks/useProjectChat";
 import { apiJson } from "@/lib/api";
 import { clearNewChat } from "@/lib/chat-store";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
 
 type ProjectDetail = {
   id: string;

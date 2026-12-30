@@ -40,7 +40,7 @@
 
 ## Checklist
 
-- [ ] My commit messages are clear and describe *why*, not just *what*.
+- [ ] My commit messages are clear and describe _why_, not just _what_.
 - [ ] I scanned my diff for accidentally-committed secrets (API keys, tokens, passwords, `.env` files).
 - [ ] If this adds user-facing strings, they're in `packages/web/src/i18n/dictionaries.ts` for both `en` and `de`.
 - [ ] If this adds a new env var, `.env.example` and the README are updated.

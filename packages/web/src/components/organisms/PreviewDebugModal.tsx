@@ -10,10 +10,10 @@
  * Refresh button + auto-refresh every 2s while the logs are visible.
  */
 
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Modal } from "@/components/atoms/Modal";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useCallback, useEffect, useMemo, useState } from "react";
 
 type DebugResponse = {
   project: {
@@ -94,7 +94,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 function Pill({
   tone,
   children,
-}: { tone: "ok" | "warn" | "err" | "neutral"; children: React.ReactNode }) {
+}: {
+  tone: "ok" | "warn" | "err" | "neutral";
+  children: React.ReactNode;
+}) {
   const colors = {
     ok: "bg-green-100 text-green-700",
     warn: "bg-amber-100 text-amber-700",

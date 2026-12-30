@@ -7,12 +7,12 @@
  * and markup were moved verbatim, no behaviour change.
  */
 
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { InviteMemberModal } from "@/components/organisms/InviteMemberModal";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { SectionCard } from "./SectionCard";
 import type { Member, PendingInvite } from "./types";
 import { initialsOf, roleBadgeColor } from "./types";

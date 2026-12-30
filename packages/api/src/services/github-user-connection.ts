@@ -705,7 +705,7 @@ export async function getGithubRepositoryForUser(
   const installation = (await listInstallationsForUser(token)).find(
     (candidate) => String(candidate.id) === installationId,
   );
-  if (!installation || installation.permissions?.contents !== "write") {
+  if (installation?.permissions?.contents !== "write") {
     throw new GithubRepositoryAccessError();
   }
   const repos = await listRepositoriesForInstallation(token, installationId);

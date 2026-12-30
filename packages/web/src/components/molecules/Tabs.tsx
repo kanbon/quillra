@@ -8,8 +8,8 @@
  * entries and the rest of the page can hold form state across switches.
  */
 
-import { cn } from "@/lib/cn";
 import { type KeyboardEvent, type ReactNode, useRef } from "react";
+import { cn } from "@/lib/cn";
 
 export type TabItem = {
   id: string;

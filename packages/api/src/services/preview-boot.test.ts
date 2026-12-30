@@ -39,10 +39,7 @@ type FakeElement = {
 };
 
 type PendingFetch = {
-  resolve: (response: {
-    ok: boolean;
-    json: () => Promise<PollResponse>;
-  }) => void;
+  resolve: (response: { ok: boolean; json: () => Promise<PollResponse> }) => void;
   reject: (error: Error) => void;
 };
 

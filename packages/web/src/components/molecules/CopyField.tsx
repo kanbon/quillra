@@ -1,5 +1,5 @@
-import { useT } from "@/i18n/i18n";
 import { useEffect, useRef, useState } from "react";
+import { useT } from "@/i18n/i18n";
 
 type Props = {
   /** Id for the read-only input, so a label can point at it. */

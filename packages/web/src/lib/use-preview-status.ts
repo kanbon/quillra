@@ -1,5 +1,5 @@
-import { apiJson } from "@/lib/api";
 import { useEffect, useState } from "react";
+import { apiJson } from "@/lib/api";
 
 export type PreviewStage = "idle" | "starting" | "installing" | "ready" | "error" | string;
 

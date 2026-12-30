@@ -9,6 +9,9 @@
  * rendering on the editor route) without moving the tabs.
  */
 
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link, NavLink } from "react-router-dom";
 import { Heading } from "@/components/atoms/Heading";
 import { LogoMark } from "@/components/atoms/LogoMark";
 import { PresenceAvatars } from "@/components/molecules/PresenceAvatars";
@@ -21,9 +24,6 @@ import { useProjectPresence } from "@/hooks/useProjectPresence";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, NavLink } from "react-router-dom";
 
 type PublishStatusLite = {
   dirty: string[];

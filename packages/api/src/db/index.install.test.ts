@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { is } from "drizzle-orm";
-import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import pg from "pg";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sqlAll, sqlGet, sqlRun, useFreshDatabase } from "../test-support/database.js";

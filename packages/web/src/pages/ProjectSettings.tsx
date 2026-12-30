@@ -4,6 +4,11 @@
  * Client-facing identity is owned by the single Brand Studio section.
  */
 
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useForm } from "react-hook-form";
+import { useParams } from "react-router-dom";
 import { Heading } from "@/components/atoms/Heading";
 import { ProjectHeader } from "@/components/organisms/ProjectHeader";
 import { BrandingSection } from "@/components/organisms/project-settings/BrandingSection";
@@ -11,18 +16,13 @@ import { DangerZoneSection } from "@/components/organisms/project-settings/Dange
 import { GeneralSection } from "@/components/organisms/project-settings/GeneralSection";
 import { TeamSection } from "@/components/organisms/project-settings/TeamSection";
 import {
-  type ProjectForm,
   inferDisplayNameMode,
+  type ProjectForm,
   projectSchema,
 } from "@/components/organisms/project-settings/types";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
 import { parseRepoFullName } from "@/lib/github";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
-import { useParams } from "react-router-dom";
 
 export function ProjectSettingsPage() {
   const { t } = useT();

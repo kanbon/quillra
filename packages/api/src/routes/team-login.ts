@@ -49,8 +49,8 @@ import {
   hasValidPendingTeamProjectInvite,
 } from "../lib/project-invites.js";
 import {
-  SERVER_ACCESS_COOKIE,
   logServerAccessInstructions,
+  SERVER_ACCESS_COOKIE,
   verifyServerAccessSession,
   verifyServerAccessToken,
 } from "../lib/server-access.js";
