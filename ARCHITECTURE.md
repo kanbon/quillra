@@ -351,6 +351,13 @@ Every project member has a role (`admin`, `editor`, or `client`). The agent's
 tool allow-list is derived from the role in `services/agent-permissions.ts`.
 Roles that can run commands receive an E2B-backed MCP tool, never local Bash.
 
+The rules are enforced in a `PreToolUse` hook (`buildToolGateHooks`), which the
+Agent SDK runs before every tool call in every permission mode and which
+blocks the call if the hook itself fails. `canUseTool` carries the same rules
+as a second layer. Agent sessions run in the SDK's `default` permission mode
+and must never use `bypassPermissions`, which approves calls without
+consulting `canUseTool`.
+
 - `admin`: full control inside the project workspace, including commands.
 - `editor`: may write any file outside the fixed project setup. No commands.
 - `client`: may write site files (content, images, pages, components, styles)

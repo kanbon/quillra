@@ -30,7 +30,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { PermissionResult } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallbackMatcher, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { ProjectRole } from "../db/app-schema.js";
 
 const FILE_TOOLS = new Set(["Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep"]);
@@ -416,5 +416,63 @@ export function buildConflictResolverCanUseTool(workspaceRoot: string, conflicte
       };
     }
     return { behavior: "allow", toolUseID: id };
+  };
+}
+
+type ToolDecision = (
+  toolName: string,
+  input: Record<string, unknown>,
+  callOpts: { toolUseID: string; signal: AbortSignal },
+) => Promise<PermissionResult>;
+
+/**
+ * Gate every tool call with a PreToolUse hook.
+ *
+ * `canUseTool` alone is not a boundary: the SDK consults it only when a call
+ * would otherwise prompt, and never in a permission mode that approves calls
+ * on its own. A PreToolUse hook runs before every tool call in every mode, so
+ * the role rules are enforced there. The hook answers every call with an
+ * explicit allow or deny, and a hook that throws blocks the call.
+ *
+ * `aliases` mirrors the session's `toolAliases`: a call the SDK will route to
+ * another tool is judged as that tool.
+ */
+export function buildToolGateHooks(
+  decide: ToolDecision,
+  aliases: Readonly<Record<string, string>> = {},
+): { PreToolUse: HookCallbackMatcher[] } {
+  return {
+    PreToolUse: [
+      {
+        onFailure: "block",
+        hooks: [
+          async (input, toolUseID, { signal }) => {
+            if (input.hook_event_name !== "PreToolUse") return {};
+            const toolName = aliases[input.tool_name] ?? input.tool_name;
+            const toolInput =
+              input.tool_input !== null && typeof input.tool_input === "object"
+                ? (input.tool_input as Record<string, unknown>)
+                : {};
+            const result = await decide(toolName, toolInput, {
+              toolUseID: input.tool_use_id ?? toolUseID ?? "",
+              signal,
+            });
+            if (result.behavior === "allow") {
+              return {
+                hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" },
+              };
+            }
+            console.info(`[agent-permissions] denied ${input.tool_name}: ${result.message}`);
+            return {
+              hookSpecificOutput: {
+                hookEventName: "PreToolUse",
+                permissionDecision: "deny",
+                permissionDecisionReason: result.message,
+              },
+            };
+          },
+        ],
+      },
+    ],
   };
 }
