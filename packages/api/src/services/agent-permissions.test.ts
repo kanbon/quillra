@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildCanUseTool,
   buildConflictResolverCanUseTool,
+  buildToolGateHooks,
   fixedSetupArea,
   isClientUploadDestination,
   isClientWritablePath,
@@ -380,5 +381,94 @@ describe("buildConflictResolverCanUseTool", () => {
         },
       ),
     ).resolves.toMatchObject({ behavior: "deny" });
+  });
+});
+
+describe("buildToolGateHooks", () => {
+  async function gate(
+    role: "admin" | "editor" | "client",
+    toolName: string,
+    toolInput: unknown,
+    aliases: Record<string, string> = {},
+  ) {
+    const root = makeWorkspace();
+    const hooks = buildToolGateHooks(buildCanUseTool(role, { workspaceRoot: root }), aliases);
+    const [matcher] = hooks.PreToolUse;
+    const hook = matcher?.hooks[0];
+    if (!hook) throw new Error("gate hook missing");
+    return hook(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: toolName,
+        tool_input: toolInput,
+        tool_use_id: "tool-1",
+        session_id: "session-1",
+        transcript_path: "",
+        cwd: root,
+      } as Parameters<typeof hook>[0],
+      "tool-1",
+      { signal: new AbortController().signal },
+    );
+  }
+
+  it("blocks the call when the hook itself fails", () => {
+    const hooks = buildToolGateHooks(buildCanUseTool("client", { workspaceRoot: makeWorkspace() }));
+    expect(hooks.PreToolUse).toHaveLength(1);
+    expect(hooks.PreToolUse[0]?.onFailure).toBe("block");
+    // No matcher: the gate applies to every tool, including future ones.
+    expect(hooks.PreToolUse[0]?.matcher).toBeUndefined();
+  });
+
+  it("answers every tool call with an explicit allow or deny", async () => {
+    await expect(gate("client", "Write", { file_path: "content/page.md" })).resolves.toEqual({
+      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" },
+    });
+
+    for (const [role, toolName, input] of [
+      ["client", "Write", { file_path: ".github/workflows/deploy.yml" }],
+      ["client", "Write", { file_path: "package.json" }],
+      ["editor", "Edit", { file_path: "vite.config.ts" }],
+      ["client", "Read", { file_path: "/proc/self/environ" }],
+      ["admin", "Read", { file_path: "../../etc/passwd" }],
+      ["admin", "Write", { file_path: ".git/config" }],
+      ["client", "mcp__quillra-execution__bash", { command: "env" }],
+      ["admin", "WebFetch", { url: "https://example.test" }],
+      ["client", "Write", null],
+    ] as const) {
+      const result = await gate(role, toolName, input);
+      expect(result, `${role} ${toolName}`).toMatchObject({
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" },
+      });
+      expect(
+        (result as { hookSpecificOutput: { permissionDecisionReason?: string } }).hookSpecificOutput
+          .permissionDecisionReason,
+      ).toBeTruthy();
+    }
+  });
+
+  it("judges an aliased tool as the tool it is routed to", async () => {
+    const aliases = { Bash: "mcp__quillra-execution__bash" };
+    // An admin's Bash is routed to the sandbox tool, which admins may use.
+    await expect(gate("admin", "Bash", { command: "ls" }, aliases)).resolves.toMatchObject({
+      hookSpecificOutput: { permissionDecision: "allow" },
+    });
+    // Without the alias there is no local shell for anyone.
+    await expect(gate("admin", "Bash", { command: "ls" })).resolves.toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
+    await expect(gate("client", "Bash", { command: "ls" })).resolves.toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
+  });
+
+  it("ignores hook events other than PreToolUse", async () => {
+    const hooks = buildToolGateHooks(buildCanUseTool("client", { workspaceRoot: makeWorkspace() }));
+    const hook = hooks.PreToolUse[0]?.hooks[0];
+    if (!hook) throw new Error("gate hook missing");
+    await expect(
+      hook({ hook_event_name: "PostToolUse" } as Parameters<typeof hook>[0], undefined, {
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({});
   });
 });

@@ -31,7 +31,7 @@ import { eq } from "drizzle-orm";
 import type { SimpleGit } from "simple-git";
 import { db } from "../db/index.js";
 import { projects } from "../db/schema.js";
-import { buildConflictResolverCanUseTool } from "./agent-permissions.js";
+import { buildConflictResolverCanUseTool, buildToolGateHooks } from "./agent-permissions.js";
 import { createSafeSdkEnv } from "./child-process-env.js";
 import { getInstanceSetting } from "./instance-settings.js";
 import { workspaceProjectId } from "./member-workspace.js";
@@ -417,6 +417,7 @@ files that aren't in the list. Do not change unrelated lines in the conflicted f
 When done, reply with a single short confirmation line like "Resolved N files.". No
 explanation of individual changes; we just need to know you finished.`;
 
+  const conflictToolDecision = buildConflictResolverCanUseTool(opts.repoPath, opts.conflictedFiles);
   try {
     for await (const msg of query({
       prompt,
@@ -437,7 +438,10 @@ explanation of individual changes; we just need to know you finished.`;
           IS_SANDBOX: "1",
         }),
         tools: ["Read", "Edit", "Write"],
-        canUseTool: buildConflictResolverCanUseTool(opts.repoPath, opts.conflictedFiles),
+        // The hook gates every call; canUseTool repeats the rule as a second layer.
+        hooks: buildToolGateHooks(conflictToolDecision),
+        canUseTool: conflictToolDecision,
+        permissionMode: "default",
       },
     })) {
       // We don't care about intermediate events; the sentinel is that the

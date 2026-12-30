@@ -22,7 +22,7 @@ import type { ProjectRole } from "../db/app-schema.js";
 import { resolveDataDirectory } from "../lib/data-directory.js";
 import { buildAgentDiagnosticsMcpServer } from "./agent-diagnostics-tools.js";
 import { AGENT_BASH_TOOL_ALIAS, buildAgentExecutionMcpServer } from "./agent-execution-tools.js";
-import { buildCanUseTool } from "./agent-permissions.js";
+import { buildCanUseTool, buildToolGateHooks } from "./agent-permissions.js";
 import {
   DIAGNOSTICS_TOOL_HINT,
   FIXED_SETUP_HINT,
@@ -223,6 +223,14 @@ async function* runRegisteredProjectAgent(
     const diagnosticsServer = buildDiagnosticsForThisQuery();
     const executionServer = buildExecutionForThisQuery();
     const claudeConfigDirectory = ensureClaudeConfigDirectory();
+    const toolDecision = buildCanUseTool(params.role, {
+      migrationMode: params.migrationMode,
+      workspaceRoot: params.cwd,
+    });
+    // Admin and migration runs may ask for `Bash`; the SDK routes that name to
+    // the project-fenced E2B tool. No role ever gets the SDK's local shell.
+    const toolAliases: Record<string, string> =
+      params.role === "admin" || params.migrationMode ? { Bash: AGENT_BASH_TOOL_ALIAS } : {};
     const q = query({
       prompt: params.prompt,
       options: {
@@ -255,9 +263,7 @@ async function* runRegisteredProjectAgent(
         // or settings-driven tools. Admin/migration Bash calls are redirected
         // to the project-fenced E2B MCP tool below.
         tools: ["Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep"],
-        ...(params.role === "admin" || params.migrationMode
-          ? { toolAliases: { Bash: AGENT_BASH_TOOL_ALIAS } }
-          : {}),
+        toolAliases,
         mcpServers: {
           "quillra-execution": executionServer,
           "quillra-diagnostics": diagnosticsServer,
@@ -275,17 +281,15 @@ async function* runRegisteredProjectAgent(
         effort: params.migrationMode ? "high" : "medium",
         includePartialMessages: true,
         persistSession: true,
-        // Role-based gating still happens through `canUseTool`, but the
-        // SDK's own permission system (which prompts for approval on
-        // anything that isn't a file edit) stays out of the way.
-        // bypassPermissions requires allowDangerouslySkipPermissions
-        //, without the pair, the CLI subprocess exits 1 on startup.
-        canUseTool: buildCanUseTool(params.role, {
-          migrationMode: params.migrationMode,
-          workspaceRoot: params.cwd,
-        }),
-        permissionMode: "bypassPermissions",
-        allowDangerouslySkipPermissions: true,
+        // Role-based gating runs in a PreToolUse hook, which the SDK calls
+        // before every tool use in every permission mode. `canUseTool` holds
+        // the same rules as a second layer for any call that still reaches
+        // the SDK's own permission step. The session must not run in
+        // `bypassPermissions`: that mode approves calls without consulting
+        // `canUseTool` at all.
+        hooks: buildToolGateHooks(toolDecision, toolAliases),
+        canUseTool: toolDecision,
+        permissionMode: "default",
         // Forward the CLI subprocess's stderr to our docker logs so
         // future startup crashes are diagnosable without another
         // SDK-type archaeology session.

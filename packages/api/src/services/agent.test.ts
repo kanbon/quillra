@@ -21,10 +21,6 @@ vi.mock("./agent-execution-tools.js", () => ({
   buildAgentExecutionMcpServer: vi.fn(() => ({})),
 }));
 
-vi.mock("./agent-permissions.js", () => ({
-  buildCanUseTool: vi.fn(() => vi.fn()),
-}));
-
 vi.mock("./instance-settings.js", () => ({
   getInstanceSetting: vi.fn(async (key: string) =>
     key === "ANTHROPIC_API_KEY" ? "test-anthropic-key" : null,
@@ -152,6 +148,70 @@ describe("runProjectAgent Claude SDK options", () => {
     expect(systemPrompt).not.toContain("project-private-id");
     expect(systemPrompt).not.toContain("user-private-id");
     expect(systemPrompt).not.toContain(workspace);
+  });
+
+  it("gates every tool call with a hook and never runs in a bypass mode", async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "quillra-agent-gate-"));
+    tempDirectories.push(workspace);
+    vi.stubEnv("QUILLRA_DATA_DIR", fs.mkdtempSync(path.join(os.tmpdir(), "quillra-agent-data-")));
+    mocks.query.mockReturnValue(asyncMessages([successResult()]));
+
+    await collectAgentEvents({ ...projectParams(workspace), role: "client" });
+
+    const request = mocks.query.mock.calls[0]?.[0] as {
+      options: {
+        permissionMode?: string;
+        allowDangerouslySkipPermissions?: boolean;
+        canUseTool?: unknown;
+        toolAliases?: Record<string, string>;
+        tools?: string[];
+        hooks?: {
+          PreToolUse?: Array<{
+            matcher?: string;
+            onFailure?: string;
+            hooks: Array<
+              (
+                input: Record<string, unknown>,
+                toolUseID: string,
+                options: { signal: AbortSignal },
+              ) => Promise<unknown>
+            >;
+          }>;
+        };
+      };
+    };
+    expect(request.options.permissionMode).toBe("default");
+    expect(request.options.allowDangerouslySkipPermissions).toBeUndefined();
+    expect(request.options.canUseTool).toBeTypeOf("function");
+    // A client gets no Bash alias and no local shell tool.
+    expect(request.options.toolAliases).toEqual({});
+    expect(request.options.tools).not.toContain("Bash");
+
+    const gates = request.options.hooks?.PreToolUse ?? [];
+    expect(gates).toHaveLength(1);
+    expect(gates[0]?.matcher).toBeUndefined();
+    expect(gates[0]?.onFailure).toBe("block");
+    const gate = gates[0]?.hooks[0];
+    if (!gate) throw new Error("gate hook missing");
+    const call = (toolName: string, toolInput: unknown) =>
+      gate({ hook_event_name: "PreToolUse", tool_name: toolName, tool_input: toolInput }, "t1", {
+        signal: new AbortController().signal,
+      });
+
+    // The client role's rules are what the live session enforces.
+    await expect(call("Write", { file_path: "src/pages/home.tsx" })).resolves.toMatchObject({
+      hookSpecificOutput: { permissionDecision: "allow" },
+    });
+    for (const [toolName, toolInput] of [
+      ["Write", { file_path: "package.json" }],
+      ["Read", { file_path: "/proc/self/environ" }],
+      ["Bash", { command: "env" }],
+      ["mcp__quillra-execution__bash", { command: "env" }],
+    ] as const) {
+      await expect(call(toolName, toolInput), toolName).resolves.toMatchObject({
+        hookSpecificOutput: { permissionDecision: "deny" },
+      });
+    }
   });
 
   it("reports billed usage for both successful and failed terminal results", async () => {
