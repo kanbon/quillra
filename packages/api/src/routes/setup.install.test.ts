@@ -11,6 +11,7 @@ const EXPECTED_TABLES = [
   "billing_customers",
   "billing_invoices",
   "billing_ledger",
+  "billing_site_activations",
   "chat_events",
   "client_login_codes",
   "client_sessions",

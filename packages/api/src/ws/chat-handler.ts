@@ -52,11 +52,7 @@ import { clientSessionCanAccessProject } from "../routes/projects/shared.js";
 import { getTeamSessionFromCookie } from "../routes/team-login.js";
 import { runProjectAgent } from "../services/agent.js";
 import { billingUserForRun } from "../services/billing.js";
-import {
-  BALANCE_EXHAUSTED_MESSAGE,
-  chargeRun,
-  isBalanceExhausted,
-} from "../services/billing-balance.js";
+import { chargeRun, runBlockMessage } from "../services/billing-balance.js";
 import { memberWorkspaceId } from "../services/member-workspace.js";
 import { claimMigrationRun } from "../services/migration-run-lock.js";
 import { projectWriterAuthorizationEpoch } from "../services/project-workspace-lifecycle.js";
@@ -760,10 +756,11 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
         });
         // With prepaid billing, a website whose admin has no balance left
         // gets no further runs, whoever is asking.
-        const balanceExhausted = !block.blocked && (await isBalanceExhausted(p.billingUserId));
-        if (block.blocked || balanceExhausted) {
-          const message = balanceExhausted
-            ? BALANCE_EXHAUSTED_MESSAGE
+        // The same goes for a website that reached its monthly budget.
+        const billingBlock = block.blocked ? null : await runBlockMessage(p);
+        if (block.blocked || billingBlock) {
+          const message = billingBlock
+            ? billingBlock
             : "Your monthly usage limit has been reached. Please contact the site owner to continue.";
           const errorEventId = await persistEvent("error", { content: message });
           const durationMs = Date.now() - turnStartedAt;
@@ -1166,11 +1163,12 @@ export async function chatWsHandler(c: Context<{ Variables: ChatVariables }>) {
               const continuationBlock = await shouldBlockRun(wsUser.id, role, new Date(), {
                 allowOwnerExemption: !wsClientSession,
               });
-              const continuationBalanceExhausted =
-                !continuationBlock.blocked && (await isBalanceExhausted(p.billingUserId));
-              if (continuationBlock.blocked || continuationBalanceExhausted) {
-                const message = continuationBalanceExhausted
-                  ? BALANCE_EXHAUSTED_MESSAGE
+              const continuationBillingBlock = continuationBlock.blocked
+                ? null
+                : await runBlockMessage(p);
+              if (continuationBlock.blocked || continuationBillingBlock) {
+                const message = continuationBillingBlock
+                  ? continuationBillingBlock
                   : "Your monthly usage limit was reached before the assistant could continue.";
                 await finalizeVisibleText();
                 const eventId = await persistEvent("error", { content: message });

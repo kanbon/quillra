@@ -7,7 +7,7 @@ import { Textarea } from "@/components/atoms/Textarea";
 import { useGitHubRepositories } from "@/hooks/useGitHubRepositories";
 import { useT } from "@/i18n/i18n";
 import { ApiError, apiJson } from "@/lib/api";
-import { BILLING_SETUP_REQUIRED } from "@/lib/billing";
+import { BILLING_SETUP_REQUIRED, type CreatedProjectActivation } from "@/lib/billing";
 import { cn } from "@/lib/cn";
 import { type GithubRepoRow, githubConnectUrl, isGitHubConnectionRequired } from "@/lib/github";
 
@@ -27,7 +27,8 @@ type FrameworkCheckResult =
 type Props = {
   open: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  /** Receives the state of the new website's first fee, null when nothing was charged. */
+  onCreated: (activation: CreatedProjectActivation) => void;
 };
 
 type Step = "repo" | "framework" | "name";
@@ -181,19 +182,22 @@ export function ConnectProjectModal({ open, onClose, onCreated }: Props) {
     setError(null);
     try {
       if (!pickedRepo) throw new Error(t("github.selectRepoRequired"));
-      await apiJson("/api/projects", {
-        method: "POST",
-        body: JSON.stringify({
-          name: name.trim(),
-          githubRepoFullName: effectiveRepoFull,
-          githubRepositoryId: pickedRepo.repositoryId,
-          githubInstallationId: pickedRepo.installationId,
-          defaultBranch: branch.trim(),
-          previewDevCommand: previewCmd.trim() || null,
-          migrationTarget: convertToAstro ? "astro" : null,
-        }),
-      });
-      onCreated();
+      const created = await apiJson<{ id: string; activation?: CreatedProjectActivation }>(
+        "/api/projects",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: name.trim(),
+            githubRepoFullName: effectiveRepoFull,
+            githubRepositoryId: pickedRepo.repositoryId,
+            githubInstallationId: pickedRepo.installationId,
+            defaultBranch: branch.trim(),
+            previewDevCommand: previewCmd.trim() || null,
+            migrationTarget: convertToAstro ? "astro" : null,
+          }),
+        },
+      );
+      onCreated(created.activation ?? null);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e : new Error("Failed"));

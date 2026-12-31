@@ -9,6 +9,7 @@ import {
   assertCanCreateBilledProject,
   BillingSetupRequiredError,
   billingUserForNewProject,
+  startSiteActivation,
 } from "../../services/billing.js";
 import { getProjectBrandContext } from "../../services/branding.js";
 import { listBranches } from "../../services/github-rest.js";
@@ -206,7 +207,15 @@ export const crudRouter = new Hono<{ Variables: Variables }>()
       createdAt: now,
     });
 
-    return c.json({ id }, 201);
+    // With billing on, the first monthly fee is charged now, and its payment
+    // releases the website's free AI credit. A Stripe problem must not undo
+    // the website; the admin can start the charge again under Billing.
+    const activation = await startSiteActivation(id).catch((error) => {
+      console.error("[projects] could not start the first fee of the new website:", error);
+      return null;
+    });
+
+    return c.json({ id, activation: activation ? { status: activation.status } : null }, 201);
   })
   .post("/:id/github/rebind", async (c) => {
     const r = await requireUser(c);

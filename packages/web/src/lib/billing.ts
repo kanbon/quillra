@@ -71,6 +71,39 @@ export type BalanceTopUpLimits = {
   presetsCents: number[];
 };
 
+/**
+ * The first monthly fee of a website, charged when the website is created.
+ * Its payment releases the free AI credit.
+ */
+export type BillingSiteActivation = {
+  status: BillingInvoiceStatus;
+  hostedInvoiceUrl: string | null;
+};
+
+/** A website this admin pays for: its first fee and its monthly AI budget. */
+export type BillingSite = {
+  projectId: string;
+  projectName: string;
+  /** Null while the first fee was never charged (a website older than billing). */
+  activation: BillingSiteActivation | null;
+  creditGranted: boolean;
+  /** Null means no limit. The budget covers one calendar month (UTC). */
+  monthlyBudgetCents: number | null;
+  usedThisMonthCents: number;
+  /** True when the AI assistant on this website is paused for the month. */
+  budgetReached: boolean;
+};
+
+/** Upper limit of `PUT /api/billing/sites/:projectId/budget`. */
+export const MAX_MONTHLY_BUDGET_CENTS = 10_000_000;
+
+/** Seconds-scale polling after a payment whose result arrives by webhook. */
+export const BILLING_WEBHOOK_POLL_MS = 2000;
+export const BILLING_WEBHOOK_POLL_ATTEMPTS = 5;
+
+/** `activation` of `POST /api/projects`: null when nothing was charged. */
+export type CreatedProjectActivation = { status: BillingInvoiceStatus } | null;
+
 export type BillingBalance = {
   /** May be negative. */
   balanceCents: number;
@@ -86,6 +119,8 @@ export type BillingBalance = {
   warnings: BalanceWarnings;
   topUp: BalanceTopUpLimits;
   entries: BalanceEntry[];
+  /** The websites this admin pays for, sorted by name. */
+  sites: BillingSite[];
 };
 
 export type BillingResponse = {
@@ -147,6 +182,7 @@ export type BillingAdminOverview = {
   stripeConfigured: boolean;
   webhookConfigured: boolean;
   pricing: BillingPricing & {
+    welcomeCreditCents: number;
     fixedUsdToEurRate: number | null;
     automaticTax: boolean;
   };

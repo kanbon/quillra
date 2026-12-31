@@ -76,6 +76,19 @@ describe("billing routes", () => {
        VALUES ('run-1', 'p1', 'client-1', '10', 'friend')`,
     );
 
+    // Before the website's first fee is paid there is no credit.
+    const unpaid = await (await buildApp({ userId: "friend" })).request("/");
+    expect(await unpaid.json()).toMatchObject({
+      balance: {
+        balanceCents: 0,
+        blocked: true,
+        entries: [],
+        sites: [{ projectId: "p1", activation: null, creditGranted: false }],
+      },
+    });
+    const { bookWelcomeCredit } = await import("../services/billing-balance.js");
+    await bookWelcomeCredit("friend", "p1");
+
     const friend = await (await buildApp({ userId: "friend" })).request("/");
     expect(await friend.json()).toMatchObject({
       enabled: true,
@@ -84,7 +97,7 @@ describe("billing routes", () => {
       // The invoice estimate holds the website fee only.
       estimate: { activeSites: 1, siteFeeCents: 1400, aiFeeCents: 0, totalCents: 1400 },
       invoices: [],
-      // One website, so one free starting credit of 20 euros.
+      // One paid website, so one free starting credit of 20 euros.
       balance: {
         balanceCents: 2000,
         blocked: false,
@@ -127,6 +140,14 @@ describe("billing routes", () => {
     const saved = await send("/balance-warnings", "PUT", { days: [2, 5], minCents: 5000 });
     expect(await saved.json()).toMatchObject({ warnings: { days: [5, 2], minCents: 5000 } });
 
+    expect((await send("/sites/p1/budget", "PUT", { monthlyBudgetCents: 12.5 })).status).toBe(400);
+    expect((await send("/sites/nope/budget", "PUT", { monthlyBudgetCents: 500 })).status).toBe(404);
+    const budget = await send("/sites/p1/budget", "PUT", { monthlyBudgetCents: 500 });
+    expect(await budget.json()).toMatchObject({
+      sites: [{ projectId: "p1", monthlyBudgetCents: 500, budgetReached: false }],
+    });
+    expect((await send("/sites/nope/activate", "POST", {})).status).toBe(404);
+
     const { chargeRun } = await import("../services/billing-balance.js");
     await chargeRun({
       agentRunId: "run-1",
@@ -163,12 +184,12 @@ describe("billing routes", () => {
     expect((await credit("owner", { userId: "friend", amountCents: 0 })).status).toBe(400);
     expect((await credit("owner", { userId: "owner", amountCents: 5000 })).status).toBe(404);
     const granted = await credit("owner", { userId: "friend", amountCents: 5000, note: "Launch" });
-    expect(await granted.json()).toEqual({ balanceCents: 7000 });
+    expect(await granted.json()).toEqual({ balanceCents: 5000 });
 
     const overview = await (await buildApp({ userId: "owner" })).request("/admin/overview");
     expect(await overview.json()).toMatchObject({
       pricing: { siteFeeCents: 1400, welcomeCreditCents: 2000 },
-      admins: [{ userId: "friend", balanceCents: 7000 }],
+      admins: [{ userId: "friend", balanceCents: 5000 }],
     });
   });
 

@@ -407,8 +407,10 @@ billing is enabled, and the daily run claims a `(user, period)` row in
 `billing_invoices` before it calls Stripe. `services/billing-balance.ts` holds
 the prepaid AI balance as a ledger (`billing_ledger`): free credit per
 website, Stripe top-ups and one negative entry per run, each booked once
-through a unique reference. The chat refuses a run when the admin's balance
-is used up, and each booking checks the admin's warning levels and mails
+through a unique reference. A website's free credit is booked when its first
+fee (`billing_site_activations`, invoiced at creation) is paid. The chat
+refuses a run when the admin's balance is used up or the website reached the
+monthly budget its admin set, and each booking checks the admin's warning levels and mails
 them. `services/billing-stripe.ts` wraps the Stripe calls behind an
 interface, and `routes/billing.ts` serves both parts. Details are in
 [docs/billing.md](docs/billing.md).

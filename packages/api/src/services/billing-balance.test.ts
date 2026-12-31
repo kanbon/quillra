@@ -18,12 +18,20 @@ const PLAIN_PRICING = [
   { key: "BILLING_USD_EUR_RATE", value: "1" },
 ];
 
+/**
+ * Switch billing on. The websites that exist at that point count as paid
+ * for: their first fee went through, so each has its free credit.
+ */
 async function enableBilling(extra: { key: string; value: string }[] = PLAIN_PRICING) {
   await setSettings([
     { key: "BILLING_ENABLED", value: "true" },
     { key: "STRIPE_SECRET_KEY", value: "sk_test_quillra" },
     ...(extra as Parameters<typeof setSettings>[0]),
   ]);
+  const sites = await sqlAll<{ id: string; billing_user_id: string }>(
+    "SELECT id, billing_user_id FROM projects WHERE billing_user_id IS NOT NULL",
+  );
+  for (const site of sites) await balance.bookWelcomeCredit(site.billing_user_id, site.id);
 }
 
 async function addProject(id: string, billingUserId: string | null, name = id) {
@@ -89,19 +97,21 @@ beforeEach(async () => {
 });
 
 describe("free starting credit", () => {
-  it("adds 20 euros per website once, also for websites that existed before billing", async () => {
+  it("is booked once per website and never by itself", async () => {
     await addProject("p1", "friend");
     await addProject("p2", "friend");
-    await addProject("own", null);
-    // Nothing is booked while billing is off.
-    await expect(balance.getBalanceCents("friend")).resolves.toBe(0);
-
     await enableBilling();
     await expect(balance.getBalanceCents("friend")).resolves.toBe(4000);
-    await expect(balance.getBalanceCents("friend")).resolves.toBe(4000);
 
+    // A website whose first fee is not paid adds nothing, however often the
+    // balance is read or used.
     await addProject("p3", "friend");
-    await expect(balance.getBalanceCents("friend")).resolves.toBe(6000);
+    await use(1, "p3");
+    await expect(balance.getBalanceCents("friend")).resolves.toBe(3900);
+
+    await balance.bookWelcomeCredit("friend", "p3");
+    await balance.bookWelcomeCredit("friend", "p3");
+    await expect(balance.getBalanceCents("friend")).resolves.toBe(5900);
     expect(
       await sqlAll("SELECT id FROM billing_ledger WHERE kind = 'welcome_credit'"),
     ).toHaveLength(3);
@@ -206,6 +216,8 @@ describe("blocking at an empty balance", () => {
     await expect(balance.isBalanceExhausted("friend")).resolves.toBe(false);
 
     await enableBilling();
+    const site = { id: "p1", billingUserId: "friend", aiBudgetCents: null };
+    await expect(balance.runBlockMessage(site)).resolves.toBeNull();
     await expect(balance.isBalanceExhausted("friend")).resolves.toBe(false);
     await use(19.99);
     await expect(balance.isBalanceExhausted("friend")).resolves.toBe(false);
@@ -213,6 +225,7 @@ describe("blocking at an empty balance", () => {
     await use(3);
     await expect(balance.getBalanceCents("friend")).resolves.toBe(-299);
     await expect(balance.isBalanceExhausted("friend")).resolves.toBe(true);
+    await expect(balance.runBlockMessage(site)).resolves.toBe(balance.BALANCE_EXHAUSTED_MESSAGE);
 
     await addCredit(10);
     await expect(balance.isBalanceExhausted("friend")).resolves.toBe(false);
@@ -224,6 +237,113 @@ describe("blocking at an empty balance", () => {
     await expect(balance.isBalanceExhausted("owner")).resolves.toBe(false);
     // An admin without any website has no credit and is blocked.
     await expect(balance.isBalanceExhausted("friend")).resolves.toBe(true);
+  });
+});
+
+describe("monthly budget per website", () => {
+  const budgetMails: import("./billing-balance.js").BudgetMail[] = [];
+  const useOn = (usd: number, projectId: string) => {
+    runCounter += 1;
+    return balance.chargeRun(
+      {
+        agentRunId: `run-${runCounter}`,
+        projectId,
+        billingUserId: "friend",
+        runUserId: "client",
+        costUsd: usd,
+      },
+      {
+        sendMail: async (mail) => void mails.push(mail),
+        sendBudgetMail: async (mail) => void budgetMails.push(mail),
+      },
+    );
+  };
+  const blockOf = async (projectId: string) => {
+    const row = await sqlGet<{ ai_budget_cents: number | null }>(
+      "SELECT ai_budget_cents FROM projects WHERE id = $1",
+      [projectId],
+    );
+    return balance.runBlockMessage({
+      id: projectId,
+      billingUserId: "friend",
+      aiBudgetCents: row?.ai_budget_cents ?? null,
+    });
+  };
+
+  beforeEach(async () => {
+    budgetMails.length = 0;
+    await addProject("p1", "friend", "Bakery");
+    await addProject("p2", "friend", "Atelier");
+    await enableBilling();
+    await addCredit(500);
+  });
+
+  it("pauses only the website that reached its budget and tells the admin once", async () => {
+    await expect(balance.setSiteBudget("friend", "p1", 1000)).resolves.toBe(true);
+
+    await useOn(9.99, "p1");
+    await expect(blockOf("p1")).resolves.toBeNull();
+    expect(budgetMails).toEqual([]);
+
+    await useOn(0.5, "p1");
+    await expect(blockOf("p1")).resolves.toBe(balance.SITE_BUDGET_EXHAUSTED_MESSAGE);
+    await expect(blockOf("p2")).resolves.toBeNull();
+    await useOn(0.5, "p1");
+    expect(budgetMails).toHaveLength(1);
+    expect(budgetMails[0]).toMatchObject({
+      to: "friend@example.test",
+      projectName: "Bakery",
+      budgetCents: 1000,
+    });
+
+    await expect(balance.listBilledSites("friend")).resolves.toEqual([
+      expect.objectContaining({
+        projectName: "Atelier",
+        monthlyBudgetCents: null,
+        usedThisMonthCents: 0,
+        budgetReached: false,
+        creditGranted: true,
+        activation: null,
+      }),
+      expect.objectContaining({
+        projectName: "Bakery",
+        monthlyBudgetCents: 1000,
+        usedThisMonthCents: 1099,
+        budgetReached: true,
+      }),
+    ]);
+  });
+
+  it("starts fresh every calendar month", async () => {
+    await balance.setSiteBudget("friend", "p1", 1000);
+    await useOn(30, "p1");
+    await expect(blockOf("p1")).resolves.toBe(balance.SITE_BUDGET_EXHAUSTED_MESSAGE);
+
+    await sqlRun(
+      `UPDATE billing_ledger SET created_at = created_at - interval '40 days' WHERE kind = 'usage'`,
+    );
+    await expect(blockOf("p1")).resolves.toBeNull();
+  });
+
+  it("lets the admin raise or remove the budget, and nobody else set it", async () => {
+    await balance.setSiteBudget("friend", "p1", 1000);
+    await useOn(12, "p1");
+    expect(budgetMails).toHaveLength(1);
+
+    await balance.setSiteBudget("friend", "p1", 2000);
+    await expect(blockOf("p1")).resolves.toBeNull();
+    // The raised budget is announced again when it is reached.
+    await useOn(9, "p1");
+    expect(budgetMails).toHaveLength(2);
+
+    await balance.setSiteBudget("friend", "p1", null);
+    await expect(blockOf("p1")).resolves.toBeNull();
+
+    await expect(balance.setSiteBudget("client", "p1", 5)).resolves.toBe(false);
+    await expect(balance.setSiteBudget("friend", "missing", 5)).resolves.toBe(false);
+    // A budget of zero pauses the website right away.
+    await balance.setSiteBudget("friend", "p2", 0);
+    await expect(blockOf("p2")).resolves.toBe(balance.SITE_BUDGET_EXHAUSTED_MESSAGE);
   });
 });
 

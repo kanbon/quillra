@@ -16,7 +16,7 @@
  * is copied onto the run only while billing is enabled. Switching billing on
  * therefore never bills usage from before that moment.
  */
-import { and, desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lt, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import cron, { type ScheduledTask } from "node-cron";
 import {
@@ -24,7 +24,9 @@ import {
   type BillingInvoiceStatus,
   billingCustomers,
   billingInvoices,
+  billingSiteActivations,
   projects,
+  type SiteActivationStatus,
 } from "../db/app-schema.js";
 import { user } from "../db/auth-schema.js";
 import { db } from "../db/index.js";
@@ -333,6 +335,140 @@ export async function createBillingPortalUrl(
   return stripe.createPortalSession({ customerId, returnUrl });
 }
 
+// --- First fee of a website ----------------------------------------------------
+
+export type SiteActivationView = {
+  projectId: string;
+  status: SiteActivationStatus;
+  hostedInvoiceUrl: string | null;
+};
+
+/** The free AI credit follows the payment: book it once the fee is paid. */
+async function releaseWelcomeCredit(userId: string, projectId: string): Promise<void> {
+  // Loaded here because the balance module builds on this one.
+  const { bookWelcomeCredit } = await import("./billing-balance.js");
+  await bookWelcomeCredit(userId, projectId);
+}
+
+/**
+ * Invoice the first monthly fee of a website now and charge it to the
+ * admin's card. The website's free AI credit is booked only when Stripe
+ * reports this invoice as paid. The fee covers the current calendar month,
+ * so the monthly run does not invoice that month for this website again.
+ *
+ * Safe to call repeatedly: a website has one activation, and only one that
+ * never reached Stripe is tried again. Returns null when the website is not
+ * billed (billing off, no paying admin, or the owner's website).
+ */
+export async function startSiteActivation(
+  projectId: string,
+  dependencies: BillingRunDependencies = {},
+): Promise<SiteActivationView | null> {
+  const settings = await getBillingSettings();
+  if (!settings.enabled) return null;
+  const [project] = await db
+    .select({ name: projects.name, billingUserId: projects.billingUserId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  const userId = project?.billingUserId;
+  if (!project || !userId || (await isInstanceOwner(userId))) return null;
+
+  const claimed = await db
+    .insert(billingSiteActivations)
+    .values({
+      projectId,
+      userId,
+      period: billingPeriodOf(new Date()),
+      status: "pending",
+      feeCents: settings.siteFeeCents,
+      projectName: project.name,
+    })
+    .onConflictDoNothing({ target: billingSiteActivations.projectId })
+    .returning();
+  let row = claimed[0];
+  if (!row) {
+    const [existing] = await db
+      .select()
+      .from(billingSiteActivations)
+      .where(eq(billingSiteActivations.projectId, projectId))
+      .limit(1);
+    if (!existing) return null;
+    if (existing.stripeInvoiceId || existing.status !== "error") {
+      return {
+        projectId,
+        status: existing.status,
+        hostedInvoiceUrl: existing.hostedInvoiceUrl,
+      };
+    }
+    row = existing;
+  }
+
+  try {
+    // With a fee of zero there is nothing to pay, so the credit is free.
+    if (row.feeCents <= 0) {
+      await db
+        .update(billingSiteActivations)
+        .set({ status: "paid", error: null })
+        .where(eq(billingSiteActivations.projectId, projectId));
+      await releaseWelcomeCredit(userId, projectId);
+      return { projectId, status: "paid", hostedInvoiceUrl: null };
+    }
+    const gateway = dependencies.gateway ?? gatewayFor(settings);
+    const customerId = await ensureStripeCustomer(userId, gateway);
+    const created = await gateway.createInvoice({
+      customerId,
+      idempotencyKey: `quillra-activation-${projectId}`,
+      description: `Quillra website "${row.projectName}"`,
+      lines: [
+        {
+          description: `Website "${row.projectName}": monthly fee, first month (${row.period})`,
+          amountCents: row.feeCents,
+        },
+      ],
+      chargeAutomatically: await hasPaymentMethod(userId),
+      automaticTax: settings.automaticTax,
+      metadata: { quillra_user_id: userId, quillra_project_id: projectId },
+    });
+    const status: SiteActivationStatus = created.status === "paid" ? "paid" : "open";
+    await db
+      .update(billingSiteActivations)
+      .set({
+        status,
+        stripeInvoiceId: created.id,
+        hostedInvoiceUrl: created.hostedInvoiceUrl,
+        error: null,
+      })
+      .where(eq(billingSiteActivations.projectId, projectId));
+    if (status === "paid") await releaseWelcomeCredit(userId, projectId);
+    return { projectId, status, hostedInvoiceUrl: created.hostedInvoiceUrl };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[billing] first fee of website ${projectId} failed:`, message);
+    await db
+      .update(billingSiteActivations)
+      .set({ status: "error", error: message.slice(0, 500) })
+      .where(eq(billingSiteActivations.projectId, projectId));
+    return { projectId, status: "error", hostedInvoiceUrl: null };
+  }
+}
+
+/** Websites whose first fee already covers `period`, so the monthly run skips them. */
+async function sitesCoveredByFirstFee(userId: string, period: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ projectId: billingSiteActivations.projectId })
+    .from(billingSiteActivations)
+    .where(
+      and(
+        eq(billingSiteActivations.userId, userId),
+        eq(billingSiteActivations.period, period),
+        isNotNull(billingSiteActivations.stripeInvoiceId),
+        ne(billingSiteActivations.status, "void"),
+      ),
+    );
+  return new Set(rows.map((row) => row.projectId));
+}
+
 // --- Monthly invoicing ---------------------------------------------------------
 
 export type BillingRunDependencies = {
@@ -357,9 +493,11 @@ async function invoiceBillingUser(
   gateway: StripeBillingGateway,
 ): Promise<InvoiceOutcome> {
   if (await isInstanceOwner(userId)) return "nothing";
-  const charge = computeCharge(await siteUsageForBillingUser(userId, period), {
-    siteFeeCents: settings.siteFeeCents,
-  });
+  const covered = await sitesCoveredByFirstFee(userId, period);
+  const usage = (await siteUsageForBillingUser(userId, period)).filter(
+    (site) => !covered.has(site.projectId),
+  );
+  const charge = computeCharge(usage, { siteFeeCents: settings.siteFeeCents });
   if (charge.activeSites === 0 || charge.totalCents <= 0) return "nothing";
 
   // Claim the period before anything reaches Stripe. The unique index lets
@@ -486,6 +624,19 @@ async function setInvoiceStatus(stripeInvoiceId: string, status: BillingInvoiceS
     .update(billingInvoices)
     .set({ status })
     .where(eq(billingInvoices.stripeInvoiceId, stripeInvoiceId));
+  // The invoice may be a website's first fee; its payment releases the credit.
+  const activations = await db
+    .update(billingSiteActivations)
+    .set({ status })
+    .where(eq(billingSiteActivations.stripeInvoiceId, stripeInvoiceId))
+    .returning({
+      projectId: billingSiteActivations.projectId,
+      userId: billingSiteActivations.userId,
+    });
+  if (status !== "paid") return;
+  for (const activation of activations) {
+    await releaseWelcomeCredit(activation.userId, activation.projectId);
+  }
 }
 
 export async function applyStripeBillingEvent(

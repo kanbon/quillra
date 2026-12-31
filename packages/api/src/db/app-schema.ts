@@ -80,6 +80,10 @@ export const projects = pgTable("projects", {
    * automatic setup already ran. It runs at most once per state.
    */
   previewAutoconfigKey: text("preview_autoconfig_key"),
+  /** Monthly AI budget of this website in euro cents, set by its admin; null is unlimited. */
+  aiBudgetCents: integer("ai_budget_cents"),
+  /** The month ("YYYY-MM") for which the admin was already told the budget is used up. */
+  aiBudgetNotifiedPeriod: text("ai_budget_notified_period"),
   /** Optional URL of a logo shown on the branded client login page */
   logoUrl: text("logo_url"),
   /**
@@ -501,6 +505,41 @@ export const billingInvoices = pgTable(
   },
   (table) => [uniqueIndex("billing_invoices_user_period_unique").on(table.userId, table.period)],
 );
+
+export const siteActivationStatusValues = [
+  "pending",
+  "open",
+  "paid",
+  "payment_failed",
+  "void",
+  "error",
+] as const;
+export type SiteActivationStatus = (typeof siteActivationStatusValues)[number];
+
+/**
+ * The first monthly fee of a website, invoiced when the website is created.
+ * Its payment is what releases the website's free AI credit. One row per
+ * website; the row outlives the website so a fee is never invoiced twice.
+ */
+export const billingSiteActivations = pgTable("billing_site_activations", {
+  projectId: text("project_id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  /** The calendar month (UTC, "YYYY-MM") this fee covers. */
+  period: text("period").notNull(),
+  status: text("status").notNull().$type<SiteActivationStatus>(),
+  feeCents: integer("fee_cents").notNull(),
+  projectName: text("project_name").notNull(),
+  stripeInvoiceId: text("stripe_invoice_id").unique(),
+  hostedInvoiceUrl: text("hosted_invoice_url"),
+  error: text("error"),
+  createdAt: timestampMs("created_at").defaultNow().notNull(),
+  updatedAt: timestampMs("updated_at")
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
+});
 
 export const billingLedgerKindValues = ["welcome_credit", "top_up", "usage", "adjustment"] as const;
 export type BillingLedgerKind = (typeof billingLedgerKindValues)[number];

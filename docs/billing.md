@@ -10,9 +10,10 @@ editors never pay. Websites created by the instance owner are not billed.
 
 A paying admin pays two things, both net:
 
-- **A monthly fee per active website** (default EUR 14), invoiced after the
-  month and charged to their saved card. A website is active in a calendar
-  month (UTC) when it had at least one AI run that month.
+- **A monthly fee per website** (default EUR 14), charged to their saved
+  card. The first month is invoiced when the website is created. After that
+  the fee is invoiced after each calendar month (UTC) in which the website
+  was active, meaning it had at least one AI run.
 - **AI usage, in advance, from a prepaid balance.** Every AI run on the
   admin's websites, whoever started it, is deducted from the balance at the
   recorded API cost plus a markup (default 5%).
@@ -26,8 +27,11 @@ charges what happened before.
 ## The prepaid balance
 
 - **Free starting credit:** each website adds a free credit to its admin's
-  balance (default EUR 20), once per website. Websites that existed before
-  billing was switched on get it too.
+  balance (default EUR 20), once per website, and only after the website's
+  first fee is paid. Creating a website invoices that fee right away; the
+  credit is booked when Stripe reports the payment. A failed payment gives no
+  credit until the invoice is paid. For a website that existed before billing
+  was switched on, the admin starts the first fee on their Billing page.
 - **Top-up:** the admin pays an amount between EUR 10 and EUR 2000 on Stripe's
   payment page. The balance is credited when Stripe reports the payment, and
   Stripe issues an invoice for it.
@@ -37,6 +41,10 @@ charges what happened before.
   websites and their previews are not affected.
 - **One balance per admin.** It covers all of the admin's websites. The
   starting credit is not tied to the website that brought it.
+- **Monthly budget per website:** an admin can cap what one website may use
+  per calendar month. When the website reaches it, AI runs on that website
+  are refused until the next month or until the admin raises or removes the
+  budget, and the admin gets one mail. Other websites keep running.
 - The owner can add or remove credit by hand in the Billing tab.
 
 ### Warning mails
@@ -78,8 +86,12 @@ use it to pass the cost on to their clients.
 
 ## How the website fee is invoiced
 
+The first month of a website is invoiced on its own when the website is
+created, and it covers the calendar month of creation.
+
 Once a day Quillra invoices the previous month for every paying admin who had
-an active website. The run is safe to repeat: a month that already has an
+an active website. A website whose first fee already covers that month is
+left out. The run is safe to repeat: a month that already has an
 invoice is skipped, and a month that failed before it reached Stripe is
 retried with the amounts it first calculated. The owner can also start the
 run from the Billing tab.

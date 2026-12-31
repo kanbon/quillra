@@ -26,6 +26,7 @@ import {
   BILLING_ADMIN_QUERY_KEY,
   type BillingAdminOverview,
   type BillingRunResult,
+  centsToEurInput,
   formatBillingPeriod,
   formatEurCents,
   formatPercent,
@@ -289,7 +290,11 @@ export function BillingTab({ status, onSaved }: Props) {
           label={t("billingSettings.welcomeCreditLabel")}
           value={welcomeCredit}
           onChange={setWelcomeCredit}
-          placeholder={DEFAULT_WELCOME_CREDIT_EUR}
+          placeholder={
+            overview
+              ? centsToEurInput(overview.pricing.welcomeCreditCents)
+              : DEFAULT_WELCOME_CREDIT_EUR
+          }
           help={t("billingSettings.welcomeCreditHelp")}
           error={welcomeCreditValid ? null : t("billingSettings.invalidAmount")}
         />

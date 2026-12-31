@@ -23,7 +23,7 @@ import { db } from "../db/index.js";
 import { buildReadOnlyCanUseTool, buildToolGateHooks } from "./agent-permissions.js";
 import { type AppSelection, isUsableAppDir, normalizeAppDir, selectApp } from "./app-detection.js";
 import { billingUserForRun } from "./billing.js";
-import { chargeRun, isBalanceExhausted } from "./billing-balance.js";
+import { chargeRun, runBlockMessage } from "./billing-balance.js";
 import { createSafeSdkEnv } from "./child-process-env.js";
 import { getInstanceSetting } from "./instance-settings.js";
 import { parseWorkspaceId } from "./member-workspace.js";
@@ -323,7 +323,7 @@ export async function runPreviewAutoconfig(
   if (claimed.length === 0) return "already-tried";
 
   if ((await shouldBlockRun(userId, member.role)).blocked) return "over-budget";
-  if (await isBalanceExhausted(project.billingUserId)) return "over-budget";
+  if (await runBlockMessage(project)) return "over-budget";
 
   const previous: PreviewSettings = {
     devCommand: project.previewDevCommand,

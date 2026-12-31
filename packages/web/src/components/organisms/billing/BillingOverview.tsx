@@ -1,6 +1,7 @@
 /**
  * A site admin's own billing. AI usage is paid from a prepaid balance, so
- * the balance, its warnings and the usage per website come first. Below
+ * the balance, the websites with their first fee and AI budget, the
+ * warnings and the usage per website come first. Below
  * them sits everything about the monthly website fee: the saved payment
  * method, the running month's estimate and past invoices. Payments happen
  * on Stripe's hosted pages; this component only redirects there and reads
@@ -16,11 +17,18 @@ import { BalanceEntriesList } from "@/components/organisms/billing/BalanceEntrie
 import { BalanceWarningsForm } from "@/components/organisms/billing/BalanceWarningsForm";
 import { BillingEstimateTable } from "@/components/organisms/billing/BillingEstimateTable";
 import { BillingInvoicesTable } from "@/components/organisms/billing/BillingInvoicesTable";
+import { BillingSitesSection } from "@/components/organisms/billing/BillingSitesSection";
 import { BillingUsageSection } from "@/components/organisms/billing/BillingUsageSection";
 import { useBilling } from "@/hooks/useBilling";
+import { usePollWhile } from "@/hooks/usePollWhile";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
-import { formatEurCents, formatPercent } from "@/lib/billing";
+import {
+  BILLING_WEBHOOK_POLL_ATTEMPTS,
+  BILLING_WEBHOOK_POLL_MS,
+  formatEurCents,
+  formatPercent,
+} from "@/lib/billing";
 import { cn } from "@/lib/cn";
 
 type ReturnNotice = "saved" | "cancelled" | "topped-up";
@@ -32,10 +40,6 @@ function isReturnNotice(value: string): value is ReturnNotice {
 /** Stripe confirms a saved card by webhook, which can trail the redirect. */
 const SAVED_POLL_MS = 2000;
 const SAVED_POLL_ATTEMPTS = 8;
-
-/** A top-up is credited by webhook too, a moment after the redirect. */
-const TOP_UP_POLL_MS = 2000;
-const TOP_UP_POLL_ATTEMPTS = 5;
 
 /** The balance as first seen after returning from a top-up payment. */
 type TopUpBaseline = { balanceCents: number; newestTopUpId: string | null };
@@ -65,16 +69,7 @@ export function BillingOverview() {
   }, [returnParam, setSearchParams]);
 
   const waitingForCard = notice === "saved" && data?.billable === true && !data.hasPaymentMethod;
-  useEffect(() => {
-    if (!waitingForCard) return;
-    let attempts = 0;
-    const timer = window.setInterval(() => {
-      attempts += 1;
-      void refetch();
-      if (attempts >= SAVED_POLL_ATTEMPTS) window.clearInterval(timer);
-    }, SAVED_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [waitingForCard, refetch]);
+  usePollWhile(waitingForCard, refetch, SAVED_POLL_MS, SAVED_POLL_ATTEMPTS);
 
   // After a top-up, remember the balance as first loaded and poll until the
   // credit shows: the balance went up or a newer top-up entry is listed.
@@ -90,16 +85,7 @@ export function BillingOverview() {
     balanceCents !== null &&
     (balanceCents > topUpBaseline.balanceCents || newestTopUpId !== topUpBaseline.newestTopUpId);
   const waitingForTopUp = notice === "topped-up" && topUpBaseline !== null && !topUpArrived;
-  useEffect(() => {
-    if (!waitingForTopUp) return;
-    let attempts = 0;
-    const timer = window.setInterval(() => {
-      attempts += 1;
-      void refetch();
-      if (attempts >= TOP_UP_POLL_ATTEMPTS) window.clearInterval(timer);
-    }, TOP_UP_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [waitingForTopUp, refetch]);
+  usePollWhile(waitingForTopUp, refetch, BILLING_WEBHOOK_POLL_MS, BILLING_WEBHOOK_POLL_ATTEMPTS);
 
   async function openStripe(path: "/api/billing/payment-method" | "/api/billing/portal") {
     setRedirecting(true);
@@ -198,6 +184,11 @@ export function BillingOverview() {
       {data.balance && (
         <>
           <BalanceCard balance={data.balance} pricing={data.pricing} />
+          <BillingSitesSection
+            sites={data.balance.sites}
+            siteFeeCents={data.pricing.siteFeeCents}
+            welcomeCreditCents={data.balance.welcomeCreditCents}
+          />
           <BalanceWarningsForm warnings={data.balance.warnings} />
         </>
       )}

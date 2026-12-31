@@ -2,12 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { Heading } from "@/components/atoms/Heading";
+import { FirstFeeNotice, firstFeeNeedsNotice } from "@/components/molecules/FirstFeeNotice";
 import { AppHeader } from "@/components/organisms/AppHeader";
 import { ConnectProjectModal } from "@/components/organisms/ConnectProjectModal";
 import { ProjectCard } from "@/components/organisms/ProjectCard";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useT } from "@/i18n/i18n";
 import { apiJson } from "@/lib/api";
+import type { BillingInvoiceStatus } from "@/lib/billing";
 import { cn } from "@/lib/cn";
 
 type ProjectRow = {
@@ -41,6 +43,7 @@ export function DashboardPage() {
   const me = useCurrentUser();
   const [search, setSearch] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
+  const [firstFeeStatus, setFirstFeeStatus] = useState<BillingInvoiceStatus | null>(null);
 
   const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ["projects"],
@@ -78,6 +81,14 @@ export function DashboardPage() {
           </Heading>
           <p className="text-sm text-neutral-500">{t("dashboard.sitesSubheading")}</p>
         </div>
+
+        {firstFeeStatus && (
+          <FirstFeeNotice
+            status={firstFeeStatus}
+            onDismiss={() => setFirstFeeStatus(null)}
+            className="mb-6"
+          />
+        )}
 
         {/* Toolbar: search + new */}
         {!empty && !isError && (
@@ -232,7 +243,10 @@ export function DashboardPage() {
       <ConnectProjectModal
         open={connectOpen}
         onClose={() => setConnectOpen(false)}
-        onCreated={() => {
+        onCreated={(activation) => {
+          setFirstFeeStatus(
+            activation && firstFeeNeedsNotice(activation.status) ? activation.status : null,
+          );
           void refetch();
         }}
       />

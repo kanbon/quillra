@@ -24,6 +24,7 @@ import {
   listBillingAdmins,
   listBillingInvoices,
   runMonthlyBilling,
+  startSiteActivation,
 } from "../services/billing.js";
 import {
   adjustBalance,
@@ -31,6 +32,8 @@ import {
   getBalanceCents,
   getBalanceOverview,
   getWarningsView,
+  listBilledSites,
+  setSiteBudget,
   TOP_UP_LIMITS,
   updateWarningSettings,
   usageByClient,
@@ -159,6 +162,43 @@ export const billingRouter = new Hono<{ Variables: Variables }>()
     }
     await updateWarningSettings(r.user.id, parsed.data);
     return c.json({ warnings: await getWarningsView(r.user.id) });
+  })
+  /** Charge a website's first fee now; its payment releases the free credit. */
+  .post("/sites/:projectId/activate", async (c) => {
+    const r = await requireTeamUser(c);
+    if ("error" in r) return r.error;
+    if (!(await getBillingSettings()).enabled || r.isOwner) {
+      return c.json({ error: "Billing is not enabled." }, 400);
+    }
+    const projectId = c.req.param("projectId");
+    const sites = await listBilledSites(r.user.id);
+    if (!sites.some((site) => site.projectId === projectId)) {
+      return c.json({ error: "Not found" }, 404);
+    }
+    const activation = await startSiteActivation(projectId);
+    if (!activation) return c.json({ error: "This website is not billed." }, 400);
+    if (activation.status === "error") {
+      return c.json({ error: "Stripe could not create the invoice. Try again later." }, 502);
+    }
+    return c.json({ activation });
+  })
+  /** Set or clear the monthly AI budget of one website. */
+  .put("/sites/:projectId/budget", async (c) => {
+    const r = await requireTeamUser(c);
+    if ("error" in r) return r.error;
+    const parsed = z
+      .object({ monthlyBudgetCents: z.number().int().min(0).max(10_000_000).nullable() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Give a budget in whole cents, or null for no limit." }, 400);
+    }
+    const saved = await setSiteBudget(
+      r.user.id,
+      c.req.param("projectId"),
+      parsed.data.monthlyBudgetCents,
+    );
+    if (!saved) return c.json({ error: "Not found" }, 404);
+    return c.json({ sites: await listBilledSites(r.user.id) });
   })
   /** What each website and person used, so an admin can bill their clients. */
   .get("/usage", async (c) => {

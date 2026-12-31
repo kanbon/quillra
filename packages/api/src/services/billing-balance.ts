@@ -3,8 +3,9 @@
  *
  * AI usage is paid in advance: every run on an admin's websites is booked
  * against their balance at the API cost plus the markup, converted to euros.
- * Each website adds a free starting credit, admins top up through Stripe,
- * and runs are refused once the balance is used up. The monthly fee per
+ * A website adds a free starting credit once its first fee is paid, admins
+ * top up through Stripe, and runs are refused once the balance is used up.
+ * An admin can also cap what one website may use per calendar month. The monthly fee per
  * website is not part of this; it is invoiced to the card (services/billing.ts).
  *
  * Warning mails go to the admin when the balance is empty and when it falls
@@ -17,8 +18,10 @@ import {
   billingBalanceSettings,
   billingCustomers,
   billingLedger,
+  billingSiteActivations,
   projectMembers,
   projects,
+  type SiteActivationStatus,
 } from "../db/app-schema.js";
 import { user } from "../db/auth-schema.js";
 import { db } from "../db/index.js";
@@ -57,32 +60,27 @@ function microsToCents(micros: number): number {
 // --- Balance -------------------------------------------------------------------
 
 /**
- * Book the free starting credit for every website of this admin that does not
- * have one yet. Runs lazily, so websites that existed before billing was
- * switched on get their credit as well. Booked once per website.
+ * Book the free starting credit of one website. Called when the website's
+ * first fee has been paid, so the credit goes only to admins who pay for the
+ * website. Booked once per website, however often the payment is reported.
  */
-export async function ensureWelcomeCredits(userId: string): Promise<void> {
+export async function bookWelcomeCredit(userId: string, projectId: string): Promise<void> {
   const settings = await getBillingSettings();
-  if (!settings.enabled || settings.welcomeCreditCents <= 0) return;
-  const missing = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .leftJoin(billingLedger, eq(billingLedger.reference, sql`'welcome:' || ${projects.id}`))
-    .where(and(eq(projects.billingUserId, userId), sql`${billingLedger.id} is null`));
-  if (missing.length === 0) return;
+  if (settings.welcomeCreditCents <= 0) return;
   await db
     .insert(billingLedger)
-    .values(
-      missing.map((project) => ({
-        id: nanoid(),
-        userId,
-        kind: "welcome_credit" as const,
-        amountMicros: settings.welcomeCreditCents * MICROS_PER_CENT,
-        projectId: project.id,
-        reference: `welcome:${project.id}`,
-      })),
-    )
+    .values({
+      id: nanoid(),
+      userId,
+      kind: "welcome_credit",
+      amountMicros: settings.welcomeCreditCents * MICROS_PER_CENT,
+      projectId,
+      reference: `welcome:${projectId}`,
+    })
     .onConflictDoNothing({ target: billingLedger.reference });
+  await evaluateBalanceWarnings(userId).catch((error) =>
+    console.warn("[billing] balance warning check failed:", error),
+  );
 }
 
 type BalanceState = {
@@ -95,7 +93,6 @@ type BalanceState = {
 };
 
 async function readBalanceState(userId: string, now: Date = new Date()): Promise<BalanceState> {
-  await ensureWelcomeCredits(userId);
   const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
   const [row] = await db
     .select({
@@ -131,6 +128,141 @@ export async function isBalanceExhausted(projectBillingUserId: string | null): P
   if (!(await getBillingSettings()).enabled) return false;
   if (await isInstanceOwner(projectBillingUserId)) return false;
   return (await readBalanceState(projectBillingUserId)).balanceMicros <= 0;
+}
+
+// --- Monthly budget per website --------------------------------------------------
+
+/** What a website has used in a calendar month, in millionths of a euro. */
+async function siteUsageMicros(projectId: string, period: string): Promise<number> {
+  const { from, until } = billingPeriodRange(period);
+  const [row] = await db
+    .select({
+      micros: sql<number>`coalesce(-sum(${billingLedger.amountMicros}), 0)::double precision`,
+    })
+    .from(billingLedger)
+    .where(
+      and(
+        eq(billingLedger.projectId, projectId),
+        eq(billingLedger.kind, "usage"),
+        gte(billingLedger.createdAt, from),
+        lt(billingLedger.createdAt, until),
+      ),
+    );
+  return row?.micros ?? 0;
+}
+
+export const SITE_BUDGET_EXHAUSTED_MESSAGE =
+  "The monthly AI budget of this website is used up. The site admin can raise it under Billing.";
+
+type BilledSite = { id: string; billingUserId: string | null; aiBudgetCents: number | null };
+
+/**
+ * Why a website gets no further AI runs right now, as the message to show,
+ * or null when it may run: its admin's balance is used up, or the website
+ * has reached the monthly budget its admin set.
+ */
+export async function runBlockMessage(
+  site: BilledSite,
+  now: Date = new Date(),
+): Promise<string | null> {
+  if (!site.billingUserId) return null;
+  if (!(await getBillingSettings()).enabled) return null;
+  if (await isInstanceOwner(site.billingUserId)) return null;
+  if ((await readBalanceState(site.billingUserId)).balanceMicros <= 0) {
+    return BALANCE_EXHAUSTED_MESSAGE;
+  }
+  if (site.aiBudgetCents !== null) {
+    const used = await siteUsageMicros(site.id, billingPeriodOf(now));
+    if (used >= site.aiBudgetCents * MICROS_PER_CENT) return SITE_BUDGET_EXHAUSTED_MESSAGE;
+  }
+  return null;
+}
+
+/** Set or clear (null) the monthly AI budget of a website the admin pays for. */
+export async function setSiteBudget(
+  userId: string,
+  projectId: string,
+  budgetCents: number | null,
+): Promise<boolean> {
+  const updated = await db
+    .update(projects)
+    // A changed budget may be reached again, so the notice is armed again.
+    .set({ aiBudgetCents: budgetCents, aiBudgetNotifiedPeriod: null })
+    .where(and(eq(projects.id, projectId), eq(projects.billingUserId, userId)))
+    .returning({ id: projects.id });
+  return updated.length > 0;
+}
+
+export type BudgetMail = {
+  to: string;
+  name: string;
+  projectName: string;
+  budgetCents: number;
+  billingUrl: string;
+};
+
+async function sendBudgetMail(mail: BudgetMail): Promise<void> {
+  if (!(await isMailerEnabled())) {
+    console.warn(`[billing] mailer disabled, no budget mail for ${mail.to}`);
+    return;
+  }
+  const firstName = mail.name.split(" ")[0];
+  const title = `"${mail.projectName}" has used its monthly AI budget`;
+  const { html, text } = await renderBrandedEmail({
+    title,
+    preheader: `The budget of ${formatEuroCents(mail.budgetCents)} is used up.`,
+    body: {
+      greeting: `Hi${firstName ? ` ${firstName}` : ""},`,
+      paragraphs: [
+        `The website "${mail.projectName}" has used the monthly AI budget of ${formatEuroCents(mail.budgetCents)} that you set for it. The AI assistant on this website is paused until the next month begins.`,
+        "Raise or remove the budget under Billing to switch it back on earlier. Your other websites are not affected.",
+      ],
+      cta: { label: "Open Billing", url: mail.billingUrl },
+      signature: "- Quillra",
+    },
+  });
+  await sendEmail({ to: mail.to, subject: title, html, text });
+}
+
+/** Tell the admin once per month that a website has reached its budget. */
+async function notifyBudgetReached(
+  userId: string,
+  projectId: string,
+  sendMail: (mail: BudgetMail) => Promise<void>,
+  now: Date = new Date(),
+): Promise<void> {
+  const period = billingPeriodOf(now);
+  const [site] = await db
+    .select({ name: projects.name, budget: projects.aiBudgetCents })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!site || site.budget === null) return;
+  if ((await siteUsageMicros(projectId, period)) < site.budget * MICROS_PER_CENT) return;
+  const claimed = await db
+    .update(projects)
+    .set({ aiBudgetNotifiedPeriod: period })
+    .where(
+      and(
+        eq(projects.id, projectId),
+        sql`${projects.aiBudgetNotifiedPeriod} is distinct from ${period}`,
+      ),
+    )
+    .returning({ id: projects.id });
+  if (claimed.length === 0) return;
+  const [account] = await db
+    .select({ email: user.email, name: user.name })
+    .from(user)
+    .where(eq(user.id, userId))
+    .limit(1);
+  if (!account) return;
+  await sendMail({
+    to: account.email,
+    name: account.name ?? "",
+    projectName: site.name,
+    budgetCents: site.budget,
+    billingUrl: billingPageUrl(),
+  });
 }
 
 export const BALANCE_EXHAUSTED_MESSAGE =
@@ -375,6 +507,7 @@ export async function chargeRun(
   dependencies: {
     fetchUsdToEurRate?: () => Promise<number>;
     sendMail?: (mail: BalanceMail) => Promise<void>;
+    sendBudgetMail?: (mail: BudgetMail) => Promise<void>;
   } = {},
 ): Promise<void> {
   if (!charge.billingUserId || !(charge.costUsd > 0)) return;
@@ -387,7 +520,6 @@ export async function chargeRun(
   const micros = Math.round(
     charge.costUsd * (1 + settings.aiMarkupPercent / 100) * rate * 1_000_000,
   );
-  await ensureWelcomeCredits(charge.billingUserId);
   await db
     .insert(billingLedger)
     .values({
@@ -406,6 +538,11 @@ export async function chargeRun(
   await evaluateBalanceWarnings(charge.billingUserId, { sendMail: dependencies.sendMail }).catch(
     (error) => console.warn("[billing] balance warning check failed:", error),
   );
+  await notifyBudgetReached(
+    charge.billingUserId,
+    charge.projectId,
+    dependencies.sendBudgetMail ?? sendBudgetMail,
+  ).catch((error) => console.warn("[billing] budget notice failed:", error));
 }
 
 // --- Credits -------------------------------------------------------------------
@@ -489,6 +626,49 @@ export async function adjustBalance(input: {
 
 // --- Views for the UI ----------------------------------------------------------
 
+export type BilledSiteView = {
+  projectId: string;
+  projectName: string;
+  /** State of the first fee; null when it has not been invoiced yet. */
+  activation: { status: SiteActivationStatus; hostedInvoiceUrl: string | null } | null;
+  /** True once the free starting credit of this website was booked. */
+  creditGranted: boolean;
+  monthlyBudgetCents: number | null;
+  usedThisMonthCents: number;
+  budgetReached: boolean;
+};
+
+/** The admin's websites with their first-fee state, budget and usage this month. */
+export async function listBilledSites(
+  userId: string,
+  now: Date = new Date(),
+): Promise<BilledSiteView[]> {
+  const { from, until } = billingPeriodRange(billingPeriodOf(now));
+  const rows = await db
+    .select({
+      projectId: projects.id,
+      projectName: projects.name,
+      budget: projects.aiBudgetCents,
+      status: billingSiteActivations.status,
+      hostedInvoiceUrl: billingSiteActivations.hostedInvoiceUrl,
+      credited: sql<boolean>`exists (select 1 from ${billingLedger} where ${billingLedger.reference} = 'welcome:' || ${projects.id})`,
+      used: sql<number>`coalesce((select -sum(${billingLedger.amountMicros}) from ${billingLedger} where ${billingLedger.projectId} = ${projects.id} and ${billingLedger.kind} = 'usage' and ${billingLedger.createdAt} >= ${from} and ${billingLedger.createdAt} < ${until}), 0)::double precision`,
+    })
+    .from(projects)
+    .leftJoin(billingSiteActivations, eq(billingSiteActivations.projectId, projects.id))
+    .where(eq(projects.billingUserId, userId))
+    .orderBy(projects.name);
+  return rows.map((row) => ({
+    projectId: row.projectId,
+    projectName: row.projectName,
+    activation: row.status ? { status: row.status, hostedInvoiceUrl: row.hostedInvoiceUrl } : null,
+    creditGranted: row.credited,
+    monthlyBudgetCents: row.budget,
+    usedThisMonthCents: microsToCents(row.used),
+    budgetReached: row.budget !== null && row.used >= row.budget * MICROS_PER_CENT,
+  }));
+}
+
 export type BalanceOverview = {
   balanceCents: number;
   blocked: boolean;
@@ -503,6 +683,7 @@ export type BalanceOverview = {
     thresholdsCents: number[];
   };
   topUp: { minCents: number; maxCents: number; presetsCents: number[] };
+  sites: BilledSiteView[];
   entries: {
     id: string;
     kind: Exclude<BillingLedgerKind, "usage">;
@@ -530,12 +711,11 @@ export async function getWarningsView(userId: string): Promise<BalanceOverview["
 }
 
 export async function getBalanceOverview(userId: string): Promise<BalanceOverview> {
-  // Book missing starting credits first, so the entry list below shows them.
-  await ensureWelcomeCredits(userId);
-  const [state, warnings, billing, entries] = await Promise.all([
+  const [state, warnings, billing, sites, entries] = await Promise.all([
     readBalanceState(userId),
     getWarningsView(userId),
     getBillingSettings(),
+    listBilledSites(userId),
     db
       .select({
         id: billingLedger.id,
@@ -562,6 +742,7 @@ export async function getBalanceOverview(userId: string): Promise<BalanceOvervie
       daily && daily > 0 ? Math.max(0, Math.round((state.balanceMicros / daily) * 10) / 10) : null,
     warnings,
     topUp: { ...TOP_UP_LIMITS, presetsCents: [...TOP_UP_LIMITS.presetsCents] },
+    sites,
     entries: entries.map((entry) => ({
       id: entry.id,
       kind: entry.kind as Exclude<BillingLedgerKind, "usage">,

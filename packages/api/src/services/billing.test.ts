@@ -280,6 +280,164 @@ describe("monthly invoicing", () => {
   });
 });
 
+describe("first fee of a website", () => {
+  const balanceOf = async (userId: string) =>
+    (await import("./billing-balance.js")).getBalanceCents(userId);
+  const activation = () =>
+    sqlGet<{ status: string; period: string; fee_cents: number; stripe_invoice_id: string | null }>(
+      "SELECT status, period, fee_cents, stripe_invoice_id FROM billing_site_activations",
+    );
+  const currentPeriod = () => new Date().toISOString().slice(0, 7);
+
+  it("charges the first month at once and credits the 20 euros only when it is paid", async () => {
+    await enableBilling();
+    await addProject("p1", "Alpha", "friend");
+    await sqlRun(
+      `INSERT INTO billing_customers (user_id, stripe_customer_id, default_payment_method_id)
+       VALUES ('friend', 'cus_friend', 'pm_card')`,
+    );
+    const { gateway, createInvoice } = fakeGateway();
+
+    await expect(billing.startSiteActivation("p1", { gateway })).resolves.toMatchObject({
+      status: "open",
+      hostedInvoiceUrl: "https://invoice.stripe.test/hosted",
+    });
+    expect(createInvoice.mock.calls[0]?.[0]).toMatchObject({
+      customerId: "cus_friend",
+      idempotencyKey: "quillra-activation-p1",
+      chargeAutomatically: true,
+      lines: [
+        {
+          description: `Website "Alpha": monthly fee, first month (${currentPeriod()})`,
+          amountCents: 1400,
+        },
+      ],
+    });
+    // Invoiced, but not paid yet: no credit.
+    await expect(balanceOf("friend")).resolves.toBe(0);
+
+    const paid = { type: "invoice_paid" as const, invoiceId: "in_quillra-activation-p1" };
+    await billing.applyStripeBillingEvent(paid, gateway);
+    await billing.applyStripeBillingEvent(paid, gateway);
+
+    await expect(balanceOf("friend")).resolves.toBe(2000);
+    expect(await activation()).toMatchObject({ status: "paid", fee_cents: 1400 });
+
+    // Asking again never invoices the website a second time.
+    await expect(billing.startSiteActivation("p1", { gateway })).resolves.toMatchObject({
+      status: "paid",
+    });
+    expect(createInvoice).toHaveBeenCalledOnce();
+  });
+
+  it("gives no credit while the payment fails, and gives it once the invoice is paid", async () => {
+    await enableBilling();
+    await addProject("p1", "Alpha", "friend");
+    const { gateway } = fakeGateway();
+    await billing.startSiteActivation("p1", { gateway });
+
+    await billing.applyStripeBillingEvent(
+      { type: "invoice_payment_failed", invoiceId: "in_quillra-activation-p1" },
+      gateway,
+    );
+    expect(await activation()).toMatchObject({ status: "payment_failed" });
+    await expect(balanceOf("friend")).resolves.toBe(0);
+
+    await billing.applyStripeBillingEvent(
+      { type: "invoice_paid", invoiceId: "in_quillra-activation-p1" },
+      gateway,
+    );
+    await expect(balanceOf("friend")).resolves.toBe(2000);
+  });
+
+  it("credits at once when Stripe reports the invoice as paid right away", async () => {
+    await enableBilling();
+    await addProject("p1", "Alpha", "friend");
+    const { gateway } = fakeGateway({
+      createInvoice: vi.fn(async () => ({ id: "in_now", status: "paid", hostedInvoiceUrl: null })),
+    });
+
+    await expect(billing.startSiteActivation("p1", { gateway })).resolves.toMatchObject({
+      status: "paid",
+    });
+    await expect(balanceOf("friend")).resolves.toBe(2000);
+  });
+
+  it("tries again after Stripe was unreachable, with the fee it first claimed", async () => {
+    await enableBilling();
+    await addProject("p1", "Alpha", "friend");
+    const failing = fakeGateway({
+      createInvoice: vi.fn(async () => {
+        throw new Error("Stripe is unavailable");
+      }),
+    });
+    await expect(
+      billing.startSiteActivation("p1", { gateway: failing.gateway }),
+    ).resolves.toMatchObject({ status: "error" });
+    await expect(balanceOf("friend")).resolves.toBe(0);
+
+    await setSettings([{ key: "BILLING_SITE_FEE_EUR", value: "99" }]);
+    const working = fakeGateway();
+    await expect(
+      billing.startSiteActivation("p1", { gateway: working.gateway }),
+    ).resolves.toMatchObject({ status: "open" });
+    expect(working.createInvoice.mock.calls[0]?.[0].lines[0]?.amountCents).toBe(1400);
+  });
+
+  it("does not apply to unbilled websites", async () => {
+    await addProject("p1", "Alpha", "friend");
+    const { gateway, createInvoice } = fakeGateway();
+    // Billing is off.
+    await expect(billing.startSiteActivation("p1", { gateway })).resolves.toBeNull();
+
+    await enableBilling();
+    await addProject("own", "Owner site", null);
+    await addProject("own2", "Owner site 2", "owner");
+    await expect(billing.startSiteActivation("own", { gateway })).resolves.toBeNull();
+    await expect(billing.startSiteActivation("own2", { gateway })).resolves.toBeNull();
+    await expect(billing.startSiteActivation("missing", { gateway })).resolves.toBeNull();
+    expect(createInvoice).not.toHaveBeenCalled();
+  });
+
+  it("needs no payment when the website fee is zero", async () => {
+    await enableBilling([{ key: "BILLING_SITE_FEE_EUR", value: "0" }]);
+    await addProject("p1", "Alpha", "friend");
+    const { gateway, createInvoice } = fakeGateway();
+
+    await expect(billing.startSiteActivation("p1", { gateway })).resolves.toMatchObject({
+      status: "paid",
+    });
+    expect(createInvoice).not.toHaveBeenCalled();
+    await expect(balanceOf("friend")).resolves.toBe(2000);
+  });
+
+  it("keeps the monthly run from invoicing the month the first fee covers", async () => {
+    await enableBilling();
+    await addProject("p1", "Alpha", "friend");
+    await addProject("p2", "Beta", "friend");
+    const first = fakeGateway();
+    await billing.startSiteActivation("p1", { gateway: first.gateway });
+    // The first fee was charged in the invoiced month; Beta was already there.
+    await sqlRun("UPDATE billing_site_activations SET period = $1", [PERIOD]);
+    await addRun("p1", "friend", 5);
+    await addRun("p2", "friend", 5);
+    await addRun("p1", "friend", 5, new Date("2026-12-10T12:00:00Z"));
+
+    const monthly = fakeGateway();
+    await run(monthly.gateway);
+    expect(monthly.createInvoice.mock.calls[0]?.[0].lines).toEqual([
+      { description: 'Website "Beta": monthly fee', amountCents: 1400 },
+    ]);
+
+    // The month after is invoiced as usual.
+    const next = fakeGateway();
+    await billing.runMonthlyBilling("2026-12", { gateway: next.gateway });
+    expect(next.createInvoice.mock.calls[0]?.[0].lines).toEqual([
+      { description: 'Website "Alpha": monthly fee', amountCents: 1400 },
+    ]);
+  });
+});
+
 describe("who pays", () => {
   it("makes the creating admin the billing user and exempts the owner", async () => {
     await expect(billing.billingUserForNewProject("friend")).resolves.toBe("friend");
